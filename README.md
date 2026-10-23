@@ -1,0 +1,47 @@
+# EvoHarness v0
+
+一个最小、可审计、可扩展的 Agent Harness。
+
+## 初始化
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -U pip
+pip install -e '.[dev]'
+```
+
+## 配置
+
+```bash
+export OPENAI_API_KEY=your_api_key
+export OPENAI_BASE_URL=https://api.openai.com/v1
+export EVO_MODEL=gpt-4.1-mini
+```
+
+如果使用 OpenAI-compatible 服务：
+
+```bash
+export OPENAI_BASE_URL=https://your-provider.example.com/v1
+export EVO_MODEL=your-model
+```
+
+## 运行示例
+
+```bash
+evo-harness run "请阅读 workspace/notes/report_source.md，总结五个重点，并写入 workspace/output/summary.md"
+```
+
+## 查看 trace
+
+```bash
+evo-harness replay .evo/runs/<run_id>.jsonl
+```
+
+## 设计目标
+
+1. 所有事件可审计。
+2. 文件访问限制在 workspace 内。
+3. HTTP 请求受域名白名单控制。
+4. 工具调用有结构化 trace。
+5. 后续扩展 skill、eval、policy、graph 和 self-improvement。
