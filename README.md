@@ -45,3 +45,33 @@ evo-harness replay .evo/runs/<run_id>.jsonl
 3. HTTP 请求受域名白名单控制。
 4. 工具调用有结构化 trace。
 5. 后续扩展 skill、eval、policy、graph 和 self-improvement。
+
+
+## DeepSeek 配置示例
+
+当前账号可用模型以 `/v1/models` 返回为准：
+
+```text
+deepseek-flash
+deepseek-v4-pro
+```
+
+`.env` 示例：
+
+```bash
+OPENAI_API_KEY=your_deepseek_key
+OPENAI_BASE_URL=https://api.deepseek.com/v1
+EVO_MODEL=deepseek-flash
+```
+
+冒烟测试：
+
+```bash
+bash scripts/smoke_model.sh
+```
+
+完整文件工具链示例：
+
+```bash
+bash scripts/run_summary_example.sh
+```

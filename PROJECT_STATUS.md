@@ -27,3 +27,15 @@ evo-harness --help
 bash scripts/verify_repos.sh
 python3 scripts/check_env.py
 ```
+
+## Runtime smoke test
+
+- Provider connectivity: passed with DeepSeek `/v1/models`.
+- Plain model call: passed.
+- Full tool loop: passed.
+  - `fs_read`
+  - `list_workspace`
+  - `fs_write`
+  - post-write verification
+- Default model configured as `deepseek-flash`.
+- Complex reasoning can switch to `deepseek-v4-pro`.
