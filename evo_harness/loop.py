@@ -8,6 +8,7 @@ from typing import Any
 from .events import Event, JsonlEventStore
 from .model import OpenAICompatibleModel
 from .policy import Policy
+from .skills import Skill
 from .tools import ToolRegistry
 
 
@@ -54,9 +55,20 @@ class AgentLoop:
         event = Event(type=type_, run_id=run_id, data=data, parent_id=parent_id)
         return self.event_store.append(event)
 
-    async def run(self, task: str) -> AgentRunResult:
+    async def run(self, task: str, skill: Skill | None = None) -> AgentRunResult:
         run_id = uuid.uuid4().hex
         tool_call_records: list[dict[str, Any]] = []
+
+        if skill is not None:
+            missing_tools = [
+                tool_name
+                for tool_name in skill.required_tools
+                if tool_name not in self.registry.tools
+            ]
+            if missing_tools:
+                raise ValueError(
+                    f"skill {skill.id} requires missing tools: {', '.join(missing_tools)}"
+                )
 
         await self._emit(
             run_id,
@@ -65,11 +77,28 @@ class AgentLoop:
                 "task": task,
                 "workspace": str(self.policy.workspace_root),
                 "max_steps": self.policy.max_steps,
+                "skill": (
+                    {
+                        "id": skill.id,
+                        "version": skill.version,
+                        "scenario": skill.scenario,
+                        "source": str(skill.source_path),
+                    }
+                    if skill is not None
+                    else None
+                ),
             },
         )
 
+        system_content = SYSTEM_PROMPT
+        if skill is not None:
+            system_content = (
+                f"{SYSTEM_PROMPT}\n\n# Active Skill: {skill.id} v{skill.version}\n\n"
+                f"{skill.instructions}"
+            )
+
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system_content},
             {
                 "role": "user",
                 "content": (

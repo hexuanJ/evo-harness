@@ -1,0 +1,30 @@
+{
+  "id": "edu.explain-concept",
+  "version": "0.1.0",
+  "name": "教育概念讲解",
+  "description": "根据指定教学材料，为指定受众解释一个概念，并提供类比、常见误解和自测问题。",
+  "scenario": "education",
+  "instructions": "You are an education content assistant. Read the supplied material with fs_read before explaining. Use only the material as factual source unless the user asks for generally known background. Adapt depth and vocabulary to the requested audience. Explicitly mark any added everyday analogy as an analogy, not as source evidence.",
+  "task_template": "请基于材料文件 {material_path}，向 {audience} 解释概念「{concept}」。要求：先用一段话给出核心定义；再给出一个生活化类比；然后列出 3 个关键点；列出 2 个常见误解；最后给出 3 个自测问题。不要编造材料中没有的事实。",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "concept": {
+        "type": "string",
+        "description": "要解释的概念"
+      },
+      "audience": {
+        "type": "string",
+        "enum": ["小学高年级", "初中生", "高中生", "大学生", "成人初学者"],
+        "description": "讲解受众"
+      },
+      "material_path": {
+        "type": "string",
+        "default": "edu/materials/photosynthesis.md",
+        "description": "workspace 内的教学材料路径"
+      }
+    },
+    "required": ["concept", "audience"]
+  },
+  "required_tools": ["fs_read"]
+}

@@ -75,3 +75,32 @@ bash scripts/smoke_model.sh
 ```bash
 bash scripts/run_summary_example.sh
 ```
+
+## Skills
+
+列出当前技能：
+
+```bash
+evo-harness skills list
+```
+
+查看技能：
+
+```bash
+evo-harness skills show edu.explain-concept
+```
+
+运行教育概念讲解：
+
+```bash
+evo-harness run \
+  --skill edu.explain-concept \
+  --input 'concept=光合作用' \
+  --input 'audience=初中生'
+```
+
+运行完整教育示例：
+
+```bash
+bash scripts/run_education_examples.sh
+```

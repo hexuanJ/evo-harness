@@ -1,0 +1,54 @@
+{
+  "id": "edu.generate-quiz",
+  "version": "0.1.0",
+  "name": "教育练习题生成",
+  "description": "根据教学材料生成练习题，并写入指定输出文件。",
+  "scenario": "education",
+  "instructions": "You are an education exercise writer. Read the supplied material with fs_read before generating questions. Create questions grounded in the material. Every question must have an answer and a short explanation. Write the final quiz to the requested path under workspace/output using fs_write.",
+  "task_template": "请阅读材料 {material_path}，为 {audience} 生成 {question_count} 道练习题，主题是 {topic}。题型包括概念解释、应用题和错误辨析。每题都要给出答案和简短解析。最后把完整练习题写入 {output_path}。",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "topic": {
+        "type": "string",
+        "description": "练习题主题"
+      },
+      "audience": {
+        "type": "string",
+        "enum": [
+          "小学高年级",
+          "初中生",
+          "高中生",
+          "大学生",
+          "成人初学者"
+        ],
+        "description": "练习对象"
+      },
+      "question_count": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10,
+        "default": 3,
+        "description": "题目数量"
+      },
+      "material_path": {
+        "type": "string",
+        "default": "edu/materials/photosynthesis.md",
+        "description": "workspace 内的教学材料路径"
+      },
+      "output_path": {
+        "type": "string",
+        "default": "output/edu/quiz.md",
+        "description": "workspace/output 内的输出路径"
+      }
+    },
+    "required": [
+      "topic",
+      "audience"
+    ]
+  },
+  "required_tools": [
+    "fs_read",
+    "fs_write"
+  ]
+}
