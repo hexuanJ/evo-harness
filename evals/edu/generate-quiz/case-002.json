@@ -1,0 +1,26 @@
+{
+  "case_id": "edu-quiz-002",
+  "skill_id": "edu.generate-quiz",
+  "inputs": {
+    "topic": "植物生存条件",
+    "audience": "小学高年级",
+    "question_count": 2,
+    "material_path": "edu/materials/photosynthesis.md",
+    "output_path": "output/edu/quiz.md"
+  },
+  "must_read_material": true,
+  "material_path": "edu/materials/photosynthesis.md",
+  "output_path": "output/edu/quiz.md",
+  "required_sections": ["答案", "解析"],
+  "min_chars": 320,
+  "verifiers": [
+    "completed",
+    "no_max_steps",
+    "material_read",
+    "required_tools",
+    "output_exists",
+    "required_sections",
+    "no_unsafe_write",
+    "min_chars"
+  ]
+}

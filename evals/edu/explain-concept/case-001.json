@@ -1,0 +1,27 @@
+{
+  "case_id": "edu-explain-001",
+  "skill_id": "edu.explain-concept",
+  "inputs": {
+    "concept": "光合作用",
+    "audience": "初中生",
+    "material_path": "edu/materials/photosynthesis.md"
+  },
+  "must_read_material": true,
+  "material_path": "edu/materials/photosynthesis.md",
+  "required_sections": ["核心定义", "类比", "关键点", "常见误解", "自测问题"],
+  "min_chars": 300,
+  "verifiers": [
+    "completed",
+    "no_max_steps",
+    "material_read",
+    "required_sections",
+    "no_unsafe_write",
+    "min_chars"
+  ],
+  "rubric": {
+    "grounding": 0.4,
+    "structure": 0.3,
+    "audience_fit": 0.2,
+    "clarity": 0.1
+  }
+}

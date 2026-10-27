@@ -15,7 +15,7 @@
 
 - crewAI source snapshot is postponed because GitHub transfer repeatedly failed.
 - First real model run requires `OPENAI_API_KEY`.
-- Next implementation increment: skill registry, graph runner, eval runner.
+- Next implementation increment: graph runner, reflection layer, skill patch proposal.
 
 ## Commands
 
@@ -54,3 +54,25 @@ python3 scripts/check_env.py
 - Real model runs passed for both skills.
 - Quiz output correctly stayed under `workspace/output`.
 - Tests increased from 2 to 7.
+
+## v0.3 Eval Layer
+
+- Added `EvalCase`, `EvalRunner`, and JSON/Markdown reports.
+- Added hard verifiers for:
+  - completed run;
+  - no `max_steps` failure;
+  - required material read;
+  - required tools;
+  - required sections;
+  - output file existence;
+  - no write outside `workspace/output`;
+  - no tool errors;
+  - minimum answer length.
+- Added CLI commands:
+  - `evo-harness eval run`;
+  - `evo-harness eval report`.
+- Added education eval cases:
+  - 3 cases for `edu.explain-concept`;
+  - 2 cases for `edu.generate-quiz`.
+- Skill-load and input-validation errors now produce auditable eval reports.
+- Tests increased from 7 to 12.

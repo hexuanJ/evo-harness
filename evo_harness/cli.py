@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .events import JsonlEventStore
+from .eval import EvalRunner, find_report, list_eval_cases
 from .loop import AgentLoop
 from .model import OpenAICompatibleModel
 from .policy import default_policy
@@ -118,6 +119,57 @@ def handle_skills_command(args: argparse.Namespace) -> None:
         )
 
 
+def print_eval_reports(reports) -> None:
+    if not reports:
+        print("No eval cases found.")
+        return
+
+    passed = sum(1 for report in reports if report.passed)
+    print(f"\n=== Eval Summary: {passed}/{len(reports)} passed ===")
+    for report in reports:
+        state = "PASS" if report.passed else "FAIL"
+        print(
+            f"{state}  {report.case_id:<20} "
+            f"checks={report.passed_checks}/{report.total_checks}  "
+            f"eval={report.eval_id}  run={report.run_id}"
+        )
+
+    failed = [report for report in reports if not report.passed]
+    if failed:
+        print("\n=== Failures ===")
+        for report in failed:
+            print(f"\n[{report.case_id}]")
+            for item in report.verifications:
+                if not item["passed"]:
+                    print(f"- {item['name']}: {item['details']}")
+
+
+async def async_eval_run(
+    skill_id: str,
+    workspace: Path,
+    inputs: dict[str, Any],
+    skills_dir: Path,
+    evals_dir: Path,
+    limit: int | None,
+) -> None:
+    runner = EvalRunner(
+        agent_builder=build_agent,
+        skills_dir=skills_dir,
+        evals_dir=evals_dir,
+    )
+    cases = list_eval_cases(evals_dir, skill_id)
+    if not cases:
+        raise ValueError(f"no eval cases found for skill: {skill_id}")
+
+    reports = await runner.run_skill(
+        skill_id,
+        workspace,
+        inputs_override=inputs,
+        limit=limit,
+    )
+    print_eval_reports(reports)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="evo-harness")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -170,6 +222,46 @@ def main() -> None:
         help="Skills directory, defaults to ./skills",
     )
 
+    eval_parser = sub.add_parser("eval", help="Run or inspect skill evaluations")
+    eval_sub = eval_parser.add_subparsers(dest="eval_command", required=True)
+
+    eval_run_parser = eval_sub.add_parser("run", help="Run eval cases for a skill")
+    eval_run_parser.add_argument("--skill", required=True, help="Skill id to evaluate")
+    eval_run_parser.add_argument(
+        "--input",
+        action="append",
+        default=[],
+        help="Override a case input as key=value; repeatable",
+    )
+    eval_run_parser.add_argument(
+        "--workspace",
+        default="./workspace",
+        help="Workspace directory, defaults to ./workspace",
+    )
+    eval_run_parser.add_argument(
+        "--skills-dir",
+        default="./skills",
+        help="Skills directory, defaults to ./skills",
+    )
+    eval_run_parser.add_argument(
+        "--evals-dir",
+        default="./evals",
+        help="Evals directory, defaults to ./evals",
+    )
+    eval_run_parser.add_argument(
+        "--limit",
+        type=int,
+        help="Run at most N cases, in filename order",
+    )
+
+    eval_report_parser = eval_sub.add_parser("report", help="Show one eval report")
+    eval_report_parser.add_argument("--run-id", required=True, help="Eval ID or agent run ID")
+    eval_report_parser.add_argument(
+        "--reports-dir",
+        default=".evo/evals",
+        help="Eval reports directory, defaults to .evo/evals",
+    )
+
     args = parser.parse_args()
 
     if args.command == "run":
@@ -204,3 +296,33 @@ def main() -> None:
 
     if args.command == "skills":
         handle_skills_command(args)
+
+    if args.command == "eval":
+        if args.eval_command == "run":
+            try:
+                inputs = parse_skill_inputs(args.input)
+            except ValueError as exc:
+                parser.error(str(exc))
+
+            try:
+                asyncio.run(
+                    async_eval_run(
+                        skill_id=args.skill,
+                        workspace=Path(args.workspace).resolve(),
+                        inputs=inputs,
+                        skills_dir=Path(args.skills_dir).resolve(),
+                        evals_dir=Path(args.evals_dir).resolve(),
+                        limit=args.limit,
+                    )
+                )
+            except (ValueError, KeyError) as exc:
+                parser.error(str(exc))
+
+        if args.eval_command == "report":
+            found = find_report(Path(args.reports_dir), args.run_id)
+            if found is None:
+                parser.error(f"eval report not found: {args.run_id}")
+
+            report, path = found
+            print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+            print(f"\nMarkdown report: {path.with_suffix('.md')}")

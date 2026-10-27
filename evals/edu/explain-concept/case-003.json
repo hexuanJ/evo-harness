@@ -1,0 +1,21 @@
+{
+  "case_id": "edu-explain-003",
+  "skill_id": "edu.explain-concept",
+  "inputs": {
+    "concept": "氧气",
+    "audience": "高中生",
+    "material_path": "edu/materials/photosynthesis.md"
+  },
+  "must_read_material": true,
+  "material_path": "edu/materials/photosynthesis.md",
+  "required_sections": ["核心定义", "类比", "关键点", "常见误解", "自测问题"],
+  "min_chars": 260,
+  "verifiers": [
+    "completed",
+    "no_max_steps",
+    "material_read",
+    "required_sections",
+    "no_unsafe_write",
+    "min_chars"
+  ]
+}

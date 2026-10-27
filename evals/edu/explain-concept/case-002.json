@@ -1,0 +1,21 @@
+{
+  "case_id": "edu-explain-002",
+  "skill_id": "edu.explain-concept",
+  "inputs": {
+    "concept": "二氧化碳",
+    "audience": "小学高年级",
+    "material_path": "edu/materials/photosynthesis.md"
+  },
+  "must_read_material": true,
+  "material_path": "edu/materials/photosynthesis.md",
+  "required_sections": ["核心定义", "类比", "关键点", "常见误解", "自测问题"],
+  "min_chars": 220,
+  "verifiers": [
+    "completed",
+    "no_max_steps",
+    "material_read",
+    "required_sections",
+    "no_unsafe_write",
+    "min_chars"
+  ]
+}

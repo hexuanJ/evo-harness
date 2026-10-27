@@ -104,3 +104,43 @@ evo-harness run \
 ```bash
 bash scripts/run_education_examples.sh
 ```
+
+## Evals
+
+评估层用于证明一个 Skill 是否真的符合业务要求。当前先做硬校验：
+
+- 是否读取指定教材；
+- 是否发生越权写入；
+- 是否包含必需教学结构；
+- 是否异常终止；
+- 练习题输出文件是否存在。
+
+只跑一个教育概念讲解 case：
+
+```bash
+evo-harness eval run \
+  --skill edu.explain-concept \
+  --limit 1
+```
+
+跑全部概念讲解 case：
+
+```bash
+evo-harness eval run \
+  --skill edu.explain-concept
+```
+
+跑练习题生成：
+
+```bash
+evo-harness eval run \
+  --skill edu.generate-quiz
+```
+
+查看报告：
+
+```bash
+evo-harness eval report --run-id <eval_id_or_run_id>
+```
+
+详细设计见 `docs/EVALS.md`。
