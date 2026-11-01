@@ -1,24 +1,31 @@
-# EvoHarness Architecture v0.5
+# EvoHarness Architecture v0.9
 
 EvoHarness is a small, auditable agent runtime.
 
 ## Layers
 
 1. Kernel: run lifecycle, event store, replay, agent loop.
-2. Policy Plane: workspace path confinement, HTTP allowlist, output-only writes.
-3. Capability Plane: typed tools and tool registry.
-4. Model Plane: OpenAI-compatible chat/tool-call provider.
-5. Trace Plane: JSONL event stream for every model and tool action.
-6. Graph Plane: explicit business workflow nodes, state, scoped tools, and checkpoints.
+2. Policy Plane: workspace path confinement, HTTP allowlist, output-only writes,
+   step limits, token budget and context budget.
+3. Capability Plane: typed tools, JSON Schema contracts and tool registry.
+4. Execution Plane: `ToolExecutor` for schema validation, timeout, bounded retry,
+   duration, attempts and secret redaction.
+5. Model Plane: OpenAI-compatible chat/tool-call provider with usage capture.
+6. Context Plane: deterministic compaction that preserves tool-call pairing.
+7. Trace Plane: JSONL event stream for every model and tool action.
+8. Graph Plane: explicit business workflow nodes, state, scoped tools, and
+   checkpoints.
 
 ## Current loop
 
 ```text
 User task
   -> system policy prompt
+  -> context compaction gate
   -> model request
+  -> model usage event
   -> tool calls or final answer
-  -> policy-checked tool execution
+  -> schema / timeout / retry execution gate
   -> structured observation
   -> next model request
   -> final answer + JSONL trace
@@ -34,8 +41,9 @@ User task
 
 ## Next increments
 
-1. Graph resume and conditional routing.
-2. Graph Eval Runner.
-3. Reflection and failure taxonomy.
-4. Candidate artifact patches with human approval.
-5. Promotion only after regression passes.
+1. Human approval for dangerous tools.
+2. Untrusted external-content framing and prompt-injection guards.
+3. Model routing per graph node.
+4. Pricing/cost reporting on top of token usage.
+5. Candidate artifact patches with human approval.
+6. Promotion only after regression passes.

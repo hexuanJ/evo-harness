@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
+from .context import ContextManager
 from .events import Event, JsonlEventStore
+from .executor import ToolExecutor, redact_value
 from .model import OpenAICompatibleModel
 from .policy import Policy
 from .skills import Skill
@@ -30,6 +32,14 @@ class AgentRunResult:
     final_message: str
     tool_calls: list[dict[str, Any]]
     events: list[dict[str, Any]]
+    total_usage: dict[str, int] = field(
+        default_factory=lambda: {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_request_count": 0,
+        }
+    )
 
 
 class AgentLoop:
@@ -41,6 +51,8 @@ class AgentLoop:
         event_store: JsonlEventStore,
         system_prompt: str | None = None,
         lifecycle_prefix: str = "run",
+        tool_executor: ToolExecutor | None = None,
+        context_manager: ContextManager | None = None,
     ):
         self.model = model
         self.registry = registry
@@ -48,6 +60,10 @@ class AgentLoop:
         self.event_store = event_store
         self.system_prompt = system_prompt or SYSTEM_PROMPT
         self.lifecycle_prefix = lifecycle_prefix
+        self.tool_executor = tool_executor or ToolExecutor(registry)
+        self.context_manager = context_manager or ContextManager(
+            max_chars=policy.max_context_chars,
+        )
 
     async def _emit(
         self,
@@ -67,6 +83,12 @@ class AgentLoop:
     ) -> AgentRunResult:
         run_id = run_id or uuid.uuid4().hex
         tool_call_records: list[dict[str, Any]] = []
+        total_usage: dict[str, int] = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_request_count": 0,
+        }
 
         if skill is not None:
             missing_tools = [
@@ -121,6 +143,37 @@ class AgentLoop:
         final_message = ""
 
         for step in range(self.policy.max_steps):
+            if (
+                self.policy.max_total_tokens is not None
+                and total_usage["total_tokens"] >= self.policy.max_total_tokens
+            ):
+                await self._emit(
+                    run_id,
+                    f"{self.lifecycle_prefix}.stopped.token_budget",
+                    {
+                        "max_total_tokens": self.policy.max_total_tokens,
+                        "total_usage": total_usage,
+                    },
+                )
+                final_message = "已达到 token 预算上限，运行被停止。"
+                break
+
+            compaction = self.context_manager.compact(messages)
+            if compaction.compacted:
+                messages = compaction.messages
+                await self._emit(
+                    run_id,
+                    "context.compacted",
+                    {
+                        "step": step,
+                        "before_messages": compaction.before_messages,
+                        "after_messages": compaction.after_messages,
+                        "before_chars": compaction.before_chars,
+                        "after_chars": compaction.after_chars,
+                        "strategy": compaction.strategy,
+                    },
+                )
+
             req_event = await self._emit(
                 run_id,
                 "model.request.started",
@@ -145,9 +198,43 @@ class AgentLoop:
                 parent_id=req_event.event_id,
             )
 
-            messages.append(message)
-
             tool_calls = message.get("tool_calls") or []
+
+            raw_usage = getattr(self.model, "last_usage", None)
+            if isinstance(raw_usage, dict):
+                for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                    total_usage[key] += int(raw_usage.get(key, 0))
+                total_usage["model_request_count"] += 1
+                await self._emit(
+                    run_id,
+                    "model.usage",
+                    {
+                        "step": step,
+                        "model": getattr(self.model, "model", "unknown"),
+                        **total_usage,
+                        "request_usage": raw_usage,
+                    },
+                    parent_id=req_event.event_id,
+                )
+
+                if (
+                    self.policy.max_total_tokens is not None
+                    and total_usage["total_tokens"] >= self.policy.max_total_tokens
+                ):
+                    # Finish the current tool round so no tool_call remains
+                    # unanswered. The top-of-loop gate prevents the next model
+                    # request. A final no-tool response may complete normally.
+                    if tool_calls:
+                        await self._emit(
+                            run_id,
+                            f"{self.lifecycle_prefix}.stopped.token_budget",
+                            {
+                                "max_total_tokens": self.policy.max_total_tokens,
+                                "total_usage": total_usage,
+                            },
+                        )
+
+            messages.append(message)
 
             if not tool_calls:
                 content = message.get("content") or ""
@@ -179,7 +266,7 @@ class AgentLoop:
                     "step": step,
                     "call_id": call_id,
                     "tool": name,
-                    "args": args,
+                    "args": redact_value(args),
                 }
 
                 await self._emit(
@@ -190,18 +277,65 @@ class AgentLoop:
                 )
 
                 try:
-                    tool = self.registry.get(name)
-                    result = await tool.handler(args, self.policy)
+                    execution = None
+                    execution = await self.tool_executor.execute(
+                        name=name,
+                        args=args,
+                        policy=self.policy,
+                    )
+                    result = execution.result
                     observation = {
                         "ok": result.ok,
                         "data": result.data,
                         "error": result.error,
                     }
+                    if not execution.validation_passed:
+                        await self._emit(
+                            run_id,
+                            "tool.call.validation.failed",
+                            {
+                                "step": step,
+                                "call_id": call_id,
+                                "tool": name,
+                                "errors": execution.validation_errors,
+                            },
+                            parent_id=req_event.event_id,
+                        )
+                    if execution.timed_out:
+                        await self._emit(
+                            run_id,
+                            "tool.call.timeout",
+                            {
+                                "step": step,
+                                "call_id": call_id,
+                                "tool": name,
+                                "timeout_seconds": getattr(
+                                    self.registry.get(name),
+                                    "timeout_seconds",
+                                    None,
+                                )
+                                if name in self.registry.tools
+                                else None,
+                            },
+                            parent_id=req_event.event_id,
+                        )
+                    if execution.attempts > 1:
+                        await self._emit(
+                            run_id,
+                            "tool.call.retry",
+                            {
+                                "step": step,
+                                "call_id": call_id,
+                                "tool": name,
+                                "attempts": execution.attempts,
+                            },
+                            parent_id=req_event.event_id,
+                        )
                 except Exception as exc:
                     observation = {
                         "ok": False,
                         "data": None,
-                        "error": str(exc),
+                        "error": redact_value(str(exc)),
                     }
 
                 tool_call_records.append({**record, "observation": observation})
@@ -214,6 +348,13 @@ class AgentLoop:
                         "call_id": call_id,
                         "tool": name,
                         "observation": observation,
+                        "duration_seconds": (
+                            execution.duration_seconds if execution else 0.0
+                        ),
+                        "attempts": execution.attempts if execution else 1,
+                        "validation_passed": (
+                            execution.validation_passed if execution else False
+                        ),
                     },
                     parent_id=req_event.event_id,
                 )
@@ -241,4 +382,5 @@ class AgentLoop:
             final_message=final_message,
             tool_calls=tool_call_records,
             events=events,
+            total_usage=total_usage,
         )

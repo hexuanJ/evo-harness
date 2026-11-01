@@ -50,6 +50,7 @@ class OpenAICompatibleModel:
         self.model = model or os.environ.get("EVO_MODEL", "gpt-4.1-mini")
         self.timeout = timeout
         self.temperature = temperature
+        self.last_usage: dict[str, int] | None = None
 
     async def chat(
         self,
@@ -70,6 +71,7 @@ class OpenAICompatibleModel:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
 
+        self.last_usage = None
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
@@ -88,6 +90,16 @@ class OpenAICompatibleModel:
         data = resp.json()
 
         try:
+            usage = data.get("usage")
+            if isinstance(usage, dict):
+                self.last_usage = {
+                    key: int(usage.get(key, 0))
+                    for key in (
+                        "prompt_tokens",
+                        "completion_tokens",
+                        "total_tokens",
+                    )
+                }
             return data["choices"][0]["message"]
         except Exception as exc:
             raise RuntimeError(f"模型响应格式异常: {data}") from exc

@@ -24,6 +24,11 @@ class Tool:
     description: str
     parameters: dict[str, Any]
     handler: Callable[[dict[str, Any], Policy], Awaitable[ToolResult]]
+    timeout_seconds: float = 30.0
+    max_attempts: int = 1
+    retry_on: tuple[type[BaseException], ...] = ()
+    retry_on_result_failure: bool = False
+    danger_level: str = "normal"
 
 
 class ToolRegistry:
@@ -198,8 +203,12 @@ def default_registry() -> ToolRegistry:
                     "path": {"type": "string", "description": "Relative or workspace path"}
                 },
                 "required": ["path"],
+                "additionalProperties": False,
             },
             handler=fs_read,
+            timeout_seconds=30.0,
+            max_attempts=2,
+            retry_on=(OSError,),
         )
     )
 
@@ -214,8 +223,12 @@ def default_registry() -> ToolRegistry:
                     "content": {"type": "string"},
                 },
                 "required": ["path", "content"],
+                "additionalProperties": False,
             },
             handler=fs_write,
+            timeout_seconds=30.0,
+            max_attempts=1,
+            danger_level="dangerous",
         )
     )
 
@@ -228,8 +241,12 @@ def default_registry() -> ToolRegistry:
                 "properties": {
                     "path": {"type": "string", "description": "Defaults to workspace root"}
                 },
+                "additionalProperties": False,
             },
             handler=list_workspace,
+            timeout_seconds=30.0,
+            max_attempts=2,
+            retry_on=(OSError,),
         )
     )
 
@@ -248,8 +265,12 @@ def default_registry() -> ToolRegistry:
                     "top_k": {"type": "integer", "minimum": 1, "maximum": 10},
                 },
                 "required": ["path", "query"],
+                "additionalProperties": False,
             },
             handler=select_evidence,
+            timeout_seconds=30.0,
+            max_attempts=2,
+            retry_on=(OSError, json.JSONDecodeError),
         )
     )
 
@@ -261,11 +282,16 @@ def default_registry() -> ToolRegistry:
                 "type": "object",
                 "properties": {
                     "url": {"type": "string"},
-                    "timeout": {"type": "number"},
+                    "timeout": {"type": "number", "minimum": 1, "maximum": 60},
                 },
                 "required": ["url"],
+                "additionalProperties": False,
             },
             handler=http_get,
+            timeout_seconds=20.0,
+            max_attempts=2,
+            retry_on=(httpx.TransportError,),
+            danger_level="network",
         )
     )
 

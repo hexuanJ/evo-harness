@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .events import Event, JsonlEventStore
+from .executor import ToolExecutor, redact_value
 from .loop import AgentLoop
 from .model import OpenAICompatibleModel
 from .policy import Policy
@@ -141,6 +142,14 @@ class GraphRunResult:
     error: str | None = None
     failure_type: str | None = None
     resumed: bool = False
+    total_usage: dict[str, int] = field(
+        default_factory=lambda: {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_request_count": 0,
+        }
+    )
 
 
 class GraphCheckpointStore:
@@ -290,6 +299,7 @@ class GraphRunner:
         self.policy = policy
         self.event_store = event_store
         self.checkpoint_store = checkpoint_store
+        self.tool_executor = ToolExecutor(registry)
 
     def _failure_type(self, error: str | None) -> str | None:
         if not error:
@@ -301,6 +311,10 @@ class GraphRunner:
             return "llm_schema_missing_field"
         if "must be string" in lowered or "must be array" in lowered:
             return "llm_schema_type"
+        if "tool arguments rejected" in lowered:
+            return "tool_argument_validation"
+        if "tool timed out" in lowered:
+            return "tool_timeout"
         if "文件不存在" in error:
             return "material_not_found"
         if "路径越界" in error or "只允许写 output 目录" in error:
@@ -371,15 +385,23 @@ class GraphRunner:
         context: dict[str, Any],
     ) -> dict[str, Any]:
         assert node.tool_name is not None
-        tool = self.registry.scoped([node.tool_name]).get(node.tool_name)
         args = render_args(node.args_template, context, node.name)
 
         await self._emit(
             run_id,
             "graph.tool.started",
-            {"node": node.name, "tool": node.tool_name, "args": args},
+            {
+                "node": node.name,
+                "tool": node.tool_name,
+                "args": redact_value(args),
+            },
         )
-        result = await tool.handler(args, self._node_policy(node))
+        execution = await self.tool_executor.execute(
+            name=node.tool_name,
+            args=args,
+            policy=self._node_policy(node),
+        )
+        result = execution.result
         observation = {
             "ok": result.ok,
             "data": result.data,
@@ -388,7 +410,14 @@ class GraphRunner:
         await self._emit(
             run_id,
             "graph.tool.finished",
-            {"node": node.name, "tool": node.tool_name, "observation": observation},
+            {
+                "node": node.name,
+                "tool": node.tool_name,
+                "observation": observation,
+                "duration_seconds": execution.duration_seconds,
+                "attempts": execution.attempts,
+                "validation_passed": execution.validation_passed,
+            },
         )
 
         if not result.ok:
@@ -414,6 +443,7 @@ class GraphRunner:
         run_id: str,
         node: GraphNode,
         task: str,
+        total_usage: dict[str, int],
     ) -> dict[str, Any]:
         agent = AgentLoop(
             model=self.model,
@@ -431,6 +461,13 @@ class GraphRunner:
         )
         result = await agent.run(task, run_id=run_id)
         raw = result.final_message
+        for key in (
+            "prompt_tokens",
+            "completion_tokens",
+            "total_tokens",
+            "model_request_count",
+        ):
+            total_usage[key] += int(result.total_usage.get(key, 0))
 
         if node.structured_output:
             value = extract_json_object(raw)
@@ -572,6 +609,12 @@ class GraphRunner:
         started: float,
         resumed: bool,
     ) -> GraphRunResult:
+        total_usage: dict[str, int] = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "model_request_count": 0,
+        }
         while active_node and active_node != END:
             if len(executed) >= graph.max_node_executions:
                 raise GraphValidationError(
@@ -620,7 +663,12 @@ class GraphRunner:
                         task = render_value(
                             node.task_template, context, node.name
                         )
-                        output = await self._run_llm_node(run_id, node, task)
+                        output = await self._run_llm_node(
+                            run_id,
+                            node,
+                            task,
+                            total_usage,
+                        )
                     break
                 except Exception as exc:
                     last_error = exc
@@ -662,6 +710,7 @@ class GraphRunner:
                     error=error,
                     failure_type=failure_type,
                     resumed=resumed,
+                    total_usage=total_usage,
                 )
 
             if node.structured_output:
@@ -731,6 +780,7 @@ class GraphRunner:
             trace_path=str(self.event_store.root / f"{run_id}.jsonl"),
             checkpoint_dir=str(self.checkpoint_store.root / run_id),
             resumed=resumed,
+            total_usage=total_usage,
         )
 
     async def resume(

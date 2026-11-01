@@ -1,4 +1,4 @@
-# EvoHarness v0
+# EvoHarness v0.9
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -43,8 +43,37 @@ evo-harness replay .evo/runs/<run_id>.jsonl
 1. 所有事件可审计。
 2. 文件访问限制在 workspace 内。
 3. HTTP 请求受域名白名单控制。
-4. 工具调用有结构化 trace。
-5. 后续扩展 skill、eval、policy、graph 和 self-improvement。
+4. 工具参数先过 JSON Schema，再进 handler。
+5. 工具有超时、受限重试、耗时、attempt 和敏感信息脱敏。
+6. 模型 token 用量可观测，并可设置硬预算。
+7. 长上下文先做确定性压缩，不破坏 tool-call 消息配对。
+8. Skill、Graph、Eval、Benchmark、Doctor/Resume 构成业务回归闭环。
+
+## v0.9 生产化能力
+
+EvoHarness 现在不只记录成功路径，也约束失败路径：
+
+```text
+LLM tool args
+  -> JSON Schema validation
+  -> ToolExecutor
+  -> policy
+  -> timeout / retry
+  -> redacted observation + trace
+```
+
+关键事件：
+
+```bash
+model.usage
+context.compacted
+tool.call.validation.failed
+tool.call.timeout
+tool.call.retry
+run.stopped.token_budget
+```
+
+详细说明见 `docs/PRODUCTION_READINESS.md` 和 `docs/RESEARCH.md`。
 
 
 ## DeepSeek 配置示例

@@ -12,6 +12,8 @@ class Policy:
     max_steps: int = 12
     allow_output_write: bool = True
     allow_general_write: bool = False
+    max_total_tokens: int | None = None
+    max_context_chars: int = 80_000
 
     def __post_init__(self):
         self.workspace_root = self.workspace_root.resolve()

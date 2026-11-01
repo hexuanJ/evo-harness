@@ -227,3 +227,43 @@ python3 scripts/check_env.py
   - same-ID direct subset EM/F1: 0.2000 / 0.3000;
   - completion, evidence reading, valid format: 10/10;
   - tool errors and max-step failures: 0.
+
+## v0.9 Production Execution Gate
+
+- Added a deliberately small JSON Schema validator:
+  - object/string/integer/number/boolean/array/null;
+  - required, enum, const, bounds, lengths, item cardinality and
+    `additionalProperties`;
+  - explicit rejection of Python `bool` as JSON `integer/number`.
+- Added `ToolExecutor` as the single execution boundary:
+  - schema validation before handler execution;
+  - per-tool timeout;
+  - bounded exception retries;
+  - duration and attempt metrics;
+  - recursive secret redaction for arguments and errors.
+- Wired the same executor into both `AgentLoop` and `GraphRunner`.
+- Added token usage capture for OpenAI-compatible providers:
+  - `model.usage` events;
+  - cumulative `AgentRunResult.total_usage`;
+  - cumulative `GraphRunResult.total_usage`.
+- Added token budget as a real gate:
+  - `Policy.max_total_tokens`;
+  - no next model request after exhaustion;
+  - `*.stopped.token_budget` event.
+- Added deterministic `ContextManager`:
+  - `Policy.max_context_chars`;
+  - bounded old tool observations;
+  - preservation of assistant/tool message pairing;
+  - `context.compacted` event.
+- Added tool danger levels and stricter default tool contracts.
+- Added failure classes `tool_argument_validation` and `tool_timeout`.
+- Added 11 tests covering schema, executor, compaction, usage and budget.
+- Tests increased from 34 to 46.
+
+## v0.9 Regression Checks
+
+- Education explanation graph eval: 1/1 passed, 11/11 checks.
+- Education quiz graph eval: 1/1 passed, 12/12 checks.
+- SQuAD 10-case smoke: EvoHarness EM/F1 1.0000 / 1.0000.
+- HotpotQA all-hard 10-case smoke: EvoHarness EM/F1 0.5000 / 0.7286;
+  10/10 selected evidence, 0 tool errors.
