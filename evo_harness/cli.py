@@ -17,6 +17,11 @@ from .benchmarks import (
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
 from .graph import GraphCheckpointStore, GraphRunner
+from .graph_eval import (
+    GraphEvalRunner,
+    find_graph_eval_report,
+    list_graph_eval_cases,
+)
 from .graphs import get_builtin_graph, list_builtin_graphs
 from .loop import AgentLoop
 from .model import OpenAICompatibleModel
@@ -282,6 +287,60 @@ async def async_graph_run(
         raise ValueError(result.error or "graph run failed")
 
 
+def print_graph_eval_reports(reports) -> None:
+    if not reports:
+        print("No graph eval cases found.")
+        return
+
+    passed = sum(1 for report in reports if report.passed)
+    print(f"\n=== Graph Eval Summary: {passed}/{len(reports)} passed ===")
+    for report in reports:
+        state = "PASS" if report.passed else "FAIL"
+        print(
+            f"{state}  {report.case_id:<28} "
+            f"checks={report.passed_checks}/{report.total_checks}  "
+            f"eval={report.eval_id}  run={report.run_id}"
+        )
+
+    failed = [report for report in reports if not report.passed]
+    if failed:
+        print("\n=== Failures ===")
+        for report in failed:
+            print(f"\n[{report.case_id}]")
+            for item in report.verifications:
+                if not item["passed"]:
+                    print(f"- {item['name']}: {item['details']}")
+
+
+async def async_graph_eval_run(
+    graph_id: str,
+    workspace: Path,
+    inputs: dict[str, Any],
+    evals_dir: Path,
+    reports_dir: Path,
+    limit: int | None,
+    offset: int = 0,
+) -> None:
+    cases = list_graph_eval_cases(evals_dir, graph_id)
+    cases = cases[offset:]
+    if not cases:
+        raise ValueError(f"no graph eval cases found for graph: {graph_id}")
+
+    runner = GraphEvalRunner(
+        graph_runner_builder=build_graph_runner,
+        graph_provider=get_builtin_graph,
+        evals_dir=evals_dir,
+        reports_dir=reports_dir,
+    )
+    reports = await runner.run_graph(
+        graph_id,
+        workspace,
+        inputs_override=inputs,
+        limit=limit,
+    )
+    print_graph_eval_reports(reports)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="evo-harness")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -467,6 +526,62 @@ def main() -> None:
         help="Workspace directory, defaults to ./workspace",
     )
 
+    graph_eval_parser = graph_sub.add_parser("eval", help="Run graph eval cases")
+    graph_eval_sub = graph_eval_parser.add_subparsers(
+        dest="graph_eval_command", required=True
+    )
+
+    graph_eval_run_parser = graph_eval_sub.add_parser(
+        "run", help="Run eval cases for one graph"
+    )
+    graph_eval_run_parser.add_argument("--graph", required=True, help="Graph id")
+    graph_eval_run_parser.add_argument(
+        "--input",
+        action="append",
+        default=[],
+        help="Override a case input as key=value; repeatable",
+    )
+    graph_eval_run_parser.add_argument(
+        "--workspace",
+        default="./workspace",
+        help="Workspace directory, defaults to ./workspace",
+    )
+    graph_eval_run_parser.add_argument(
+        "--evals-dir",
+        default="./evals/graphs",
+        help="Graph eval cases directory, defaults to ./evals/graphs",
+    )
+    graph_eval_run_parser.add_argument(
+        "--reports-dir",
+        default=".evo/graph_evals",
+        help="Graph eval reports directory, defaults to .evo/graph_evals",
+    )
+    graph_eval_run_parser.add_argument(
+        "--limit",
+        type=int,
+        help="Run at most N graph eval cases",
+    )
+    graph_eval_run_parser.add_argument(
+        "--offset",
+        type=int,
+        default=0,
+        help="Skip the first N cases",
+    )
+
+    graph_eval_report_parser = graph_eval_sub.add_parser(
+        "report", help="Show one graph eval report"
+    )
+    graph_eval_report_parser.add_argument(
+        "--run-id",
+        required=True,
+        help="Graph eval ID or graph run ID",
+    )
+    graph_eval_report_parser.add_argument(
+        "--reports-dir",
+        default=".evo/graph_evals",
+        help="Graph eval reports directory",
+    )
+
     args = parser.parse_args()
 
     if args.command == "run":
@@ -634,3 +749,37 @@ def main() -> None:
                 )
             except (FileNotFoundError, KeyError, ValueError) as exc:
                 parser.error(str(exc))
+
+        if args.graph_command == "eval":
+            if args.graph_eval_command == "run":
+                try:
+                    inputs = parse_skill_inputs(args.input)
+                except ValueError as exc:
+                    parser.error(str(exc))
+
+                try:
+                    asyncio.run(
+                        async_graph_eval_run(
+                            graph_id=args.graph,
+                            workspace=Path(args.workspace).resolve(),
+                            inputs=inputs,
+                            evals_dir=Path(args.evals_dir).resolve(),
+                            reports_dir=Path(args.reports_dir).resolve(),
+                            limit=args.limit,
+                            offset=args.offset,
+                        )
+                    )
+                except (FileNotFoundError, KeyError, ValueError) as exc:
+                    parser.error(str(exc))
+
+            if args.graph_eval_command == "report":
+                found = find_graph_eval_report(
+                    Path(args.reports_dir).resolve(),
+                    args.run_id,
+                )
+                if found is None:
+                    parser.error(f"graph eval report not found: {args.run_id}")
+
+                report, path = found
+                print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+                print(f"\nMarkdown report: {path.with_suffix('.md')}")

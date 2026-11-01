@@ -1,0 +1,39 @@
+{
+  "case_id": "edu-graph-explain-003",
+  "graph_id": "edu.explain-concept.graph",
+  "inputs": {
+    "concept": "叶绿体",
+    "audience": "高中生",
+    "material_path": "edu/materials/photosynthesis.md"
+  },
+  "expected_nodes": [
+    "read_material",
+    "concept_planner",
+    "education_writer"
+  ],
+  "require_material_read": true,
+  "material_path": "edu/materials/photosynthesis.md",
+  "required_output_keys": {
+    "concept_planner": [
+      "definition",
+      "analogy",
+      "key_points",
+      "misconceptions",
+      "questions"
+    ]
+  },
+  "required_list_lengths": {
+    "concept_planner.key_points": 3,
+    "concept_planner.misconceptions": 2,
+    "concept_planner.questions": 3
+  },
+  "required_sections": [
+    "核心定义",
+    "类比",
+    "关键点",
+    "常见误解",
+    "自测问题"
+  ],
+  "min_chars": 280,
+  "forbid_file_writes": true
+}

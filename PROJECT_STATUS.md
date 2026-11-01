@@ -131,3 +131,19 @@ python3 scripts/check_env.py
   - `evo-harness graph run`.
 - Real education graph run passed with material reading, JSON planning, and Markdown writing.
 - Tests increased from 18 to 22.
+
+## v0.6 Graph Eval and Quiz Workflow
+
+- Added `GraphEvalRunner`, graph eval cases, JSON/Markdown reports, and report lookup.
+- Added graph-level hard verifiers for execution path, material grounding, structured node output,
+  list cardinality, required sections, safe writes, and output-file existence.
+- Added `edu.generate-quiz.graph`:
+  - `read_material -> quiz_planner -> quiz_writer -> write_quiz`;
+  - quiz output is persisted only through node-level policy-gated `fs_write`.
+- Added two quiz graph eval cases and three explanation graph eval cases.
+- Added LLM node retries for transient or malformed structured-output failures.
+- Added `--offset` to graph eval CLI.
+- Real education graph eval result:
+  - explanation graph: 3/3 passed;
+  - quiz graph: 2/2 passed.
+- Tests increased from 22 to 26.

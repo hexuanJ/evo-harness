@@ -187,5 +187,19 @@ evo-harness graph run \
 read_material -> concept_planner -> education_writer
 ```
 
+练习题 graph：
+
+```text
+read_material -> quiz_planner -> quiz_writer -> write_quiz
+```
+
 每个节点都有 scoped tools、node policy、structured output、trace 和 checkpoint。  
+
+运行 graph eval：
+
+```bash
+evo-harness graph eval run --graph edu.explain-concept.graph
+evo-harness graph eval run --graph edu.generate-quiz.graph
+```
+
 详见 `docs/GRAPHS.md`。

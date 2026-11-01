@@ -19,6 +19,7 @@ def education_explain_graph() -> GraphDefinition:
         },
     )
 
+
     planner = GraphNode(
         name="concept_planner",
         kind="llm",
@@ -66,6 +67,7 @@ Rules:
                 "questions": {"type": "array"},
             },
         },
+        retries=2,
     )
 
     writer = GraphNode(
@@ -100,6 +102,7 @@ Rules:
 ## 自测问题
 """,
         structured_output=False,
+        retries=2,
     )
 
     return GraphDefinition(
@@ -141,8 +144,165 @@ Rules:
     )
 
 
+def education_quiz_graph() -> GraphDefinition:
+    """Second business graph: grounded quiz generation and safe persistence."""
+
+    reader = GraphNode(
+        name="read_material",
+        kind="tool",
+        description="Read the teaching material used as the quiz evidence source.",
+        next_node="quiz_planner",
+        tool_name="fs_read",
+        args_template={"path": "{material_path}"},
+        output_map={
+            "material_path": "data.path",
+            "material": "data.content",
+        },
+    )
+
+    planner = GraphNode(
+        name="quiz_planner",
+        kind="llm",
+        description="Plan grounded quiz questions and answers.",
+        next_node="quiz_writer",
+        system_prompt="""You are an education quiz planner.
+
+Rules:
+1. Use only the supplied material for factual content.
+2. Every question must be answerable from the material.
+3. Every answer must include a short explanation.
+4. Include conceptual, application, and misconception-analysis questions.
+5. Return only a JSON object.
+""",
+        task_template="""教学材料：
+{read_material[material]}
+
+受众：{audience}
+主题：{topic}
+题目数量：{question_count}
+
+请返回 JSON：
+{{
+  "questions": [
+    {{
+      "type": "concept/application/misconception",
+      "question": "题目",
+      "answer": "答案",
+      "explanation": "简短解析"
+    }}
+  ]
+}}
+""",
+        structured_output=True,
+        output_schema={
+            "type": "object",
+            "required": ["questions"],
+            "properties": {
+                "questions": {"type": "array"},
+            },
+        },
+        retries=2,
+    )
+
+    writer = GraphNode(
+        name="quiz_writer",
+        kind="llm",
+        description="Render quiz questions, answers, and explanations as Markdown.",
+        next_node="write_quiz",
+        system_prompt="""You are a Chinese education worksheet writer.
+
+Rules:
+1. Use only facts from the quiz planner.
+2. Produce student-facing questions and teacher-facing answers.
+3. Use exactly these sections: 题目, 答案, 解析.
+4. Do not add unsupported facts.
+""",
+        task_template="""请把练习题计划写成 Markdown 工作表。
+
+受众：{audience}
+主题：{topic}
+
+计划：
+{quiz_planner[questions]}
+
+必须包含章节：
+## 题目
+## 答案
+## 解析
+""",
+        structured_output=False,
+        retries=2,
+    )
+
+    persist = GraphNode(
+        name="write_quiz",
+        kind="tool",
+        description="Persist the rendered quiz under workspace/output.",
+        tool_name="fs_write",
+        args_template={
+            "path": "{output_path}",
+            "content": "{quiz_writer[text]}",
+        },
+        output_map={
+            "output_path": "data.path",
+            "bytes": "data.bytes",
+        },
+        allow_output_write=True,
+    )
+
+    return GraphDefinition(
+        id="edu.generate-quiz.graph",
+        name="教育练习题生成 Graph",
+        description=(
+            "Read material, plan grounded questions, render a worksheet, "
+            "then safely persist it under workspace/output."
+        ),
+        scenario="education",
+        skill_id="edu.generate-quiz",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "topic": {"type": "string"},
+                "audience": {
+                    "type": "string",
+                    "enum": [
+                        "小学高年级",
+                        "初中生",
+                        "高中生",
+                        "大学生",
+                        "成人初学者",
+                    ],
+                },
+                "question_count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10,
+                    "default": 3,
+                },
+                "material_path": {
+                    "type": "string",
+                    "default": "edu/materials/photosynthesis.md",
+                },
+                "output_path": {
+                    "type": "string",
+                    "default": "output/edu/graph_quiz.md",
+                },
+            },
+            "required": ["topic", "audience"],
+        },
+        start="read_material",
+        nodes={
+            "read_material": reader,
+            "quiz_planner": planner,
+            "quiz_writer": writer,
+            "write_quiz": persist,
+        },
+    )
+
+
 BUILTIN_GRAPHS = {
     "edu.explain-concept.graph": education_explain_graph,
+    "edu.generate-quiz.graph": education_quiz_graph,
 }
 
 

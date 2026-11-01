@@ -1,4 +1,4 @@
-# EvoHarness Graph Runner v0.5
+# EvoHarness Graph Runner v0.6
 
 ## 1. 为什么从 AgentLoop 升级到 Graph
 
@@ -151,6 +151,52 @@ inputs；
 
 这为后续 resume、failure replay、partial rerun 打基础。
 
+## Graph Eval
+
+Graph 不能只看是否跑完，必须通过业务验收。
+
+当前 Graph Eval 支持这些 verifier：
+
+| verifier | 作用 |
+|---|---|
+| `graph_completed` | graph 是否正常完成 |
+| `expected_nodes` | 执行路径是否等于预期业务路径 |
+| `material_read` | 是否读取指定教学材料 |
+| `required_output_keys` | 中间节点输出是否包含必要字段 |
+| `list_length` | 题目数、关键点数、误解数是否符合要求 |
+| `required_sections` | 最终 Markdown 是否包含必需章节 |
+| `min_chars` | 输出是否过短 |
+| `no_unsafe_write` | 是否存在越权写文件 |
+| `output_exists` | 指定输出文件是否真实落盘 |
+
+运行讲解 graph eval：
+
+```bash
+evo-harness graph eval run \
+  --graph edu.explain-concept.graph
+```
+
+运行练习题 graph eval：
+
+```bash
+evo-harness graph eval run \
+  --graph edu.generate-quiz.graph
+```
+
+查看报告：
+
+```bash
+evo-harness graph eval report \
+  --run-id <graph_eval_id_or_graph_run_id>
+```
+
+报告位置：
+
+```text
+.evo/graph_evals/<eval_id>.json
+.evo/graph_evals/<eval_id>.md
+```
+
 ## 3. Trace 事件
 
 Graph trace 和普通 Agent trace 在同一个 JSONL 文件里。
@@ -255,7 +301,7 @@ cat .evo/checkpoints/<run_id>/latest.json
 
 ## 6. 当前边界
 
-v0.5 已经完成：
+v0.6 已经完成：
 
 ```text
 显式 Node 执行；
@@ -265,17 +311,17 @@ Node-level Policy；
 Structured Output 校验；
 Checkpoint；
 Graph trace；
-教育业务接入。
+教育讲解和练习题业务接入；
+Graph Eval 门禁。
 ```
 
-v0.5 还没有做：
+v0.6 还没有做：
 
 ```text
 从 checkpoint resume；
 条件分支；
 并行节点；
 节点级模型路由；
-Graph Eval Runner；
 自动 Reflection patch。
 ```
 
