@@ -268,3 +268,31 @@ evo-harness benchmark squad --mode agent  --limit 50 --order hash
 ```bash
 bash scripts/run_squad_benchmarks.sh
 ```
+
+## 9. v0.7 SQuAD 回归
+
+在加入 Graph Resume 和 Failure Taxonomy 后，重新运行 SQuAD 前 30 个 hash 排序样本：
+
+| Mode | Count | EM | F1 |
+|---|---:|---:|---:|
+| direct subset | 30 | 0.2000 | 0.2911 |
+| EvoHarness v0.7 agent | 30 | **0.7667** | **0.8824** |
+| delta | — | **+0.5667** | **+0.5913** |
+
+说明：
+
+```text
+direct subset 来自同一个 deterministic 50-run report，
+只过滤到与 v0.7 agent 完全相同的 30 个 item_id。
+EvoHarness 30/30 读取 evidence；
+30/30 正常完成；
+30/30 格式有效；
+0 个工具错误；
+0 个 max-step 失败。
+```
+
+摘要：
+
+```text
+benchmarks/squad/v0.7-n30-regression.json
+```

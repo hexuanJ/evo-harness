@@ -182,3 +182,13 @@ python3 scripts/check_env.py
   - explanation graph 3/3 passed;
   - quiz graph 2/2 passed.
 - Tests increased from 28 to 30.
+
+## v0.7 SQuAD Regression
+
+- Re-ran the first 30 deterministic SQuAD samples after GraphRunner refactor.
+- EvoHarness agent result:
+  - EM/F1: 0.7667 / 0.8824;
+  - completion, evidence reading, and valid format: 30/30;
+  - tool errors and max-step failures: 0.
+- Same-ID direct subset EM/F1: 0.2000 / 0.2911.
+- Delta EM/F1: +0.5667 / +0.5913.

@@ -1,0 +1,32 @@
+{
+  "benchmark": "squad-validation-regression",
+  "architecture": "v0.7 Graph Resume/Failure Taxonomy refactor",
+  "model": "deepseek-flash",
+  "temperature": 0.0,
+  "sample_order": "md5(id), first 30",
+  "count": 30,
+  "agent_report": "e08cfc98a284434990e31d923b9f6f68",
+  "direct_source_report": "b4d0fb122036471d894ef7cc60624475",
+  "direct_subset": {
+    "count": 30,
+    "em": 0.2,
+    "f1": 0.2911111111111111,
+    "completed_rate": 1.0,
+    "answer_format_rate": 1.0
+  },
+  "agent": {
+    "count": 30,
+    "em": 0.7666666666666667,
+    "f1": 0.8823809523809524,
+    "completed_rate": 1.0,
+    "context_read_rate": 1.0,
+    "answer_format_rate": 1.0,
+    "error_count": 0,
+    "max_steps_count": 0
+  },
+  "delta": {
+    "em": 0.5666666666666667,
+    "f1": 0.5912698412698413
+  },
+  "note": "Direct metrics were filtered from the same 50-run deterministic report to the identical 30 item IDs."
+}
