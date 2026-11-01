@@ -1,0 +1,31 @@
+{
+  "benchmark": "squad-validation-regression",
+  "architecture": "v0.8 conditional routing and eval summary",
+  "model": "deepseek-flash",
+  "temperature": 0.0,
+  "sample_order": "md5(id), first 10",
+  "count": 10,
+  "agent_report": "868b4585eeb9484b9d153301e2245eb0",
+  "direct_source_report": "b4d0fb122036471d894ef7cc60624475",
+  "direct_subset": {
+    "count": 10,
+    "em": 0.2,
+    "f1": 0.3,
+    "answer_format_rate": 1.0
+  },
+  "agent": {
+    "count": 10,
+    "em": 1.0,
+    "f1": 1.0,
+    "completed_rate": 1.0,
+    "context_read_rate": 1.0,
+    "answer_format_rate": 1.0,
+    "error_count": 0,
+    "max_steps_count": 0
+  },
+  "delta": {
+    "em": 0.8,
+    "f1": 0.7
+  },
+  "note": "Direct metrics use the same item IDs filtered from the prior deterministic 50-run report."
+}

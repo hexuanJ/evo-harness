@@ -217,3 +217,11 @@ evo-harness graph resume --run-id <run_id>
 ```
 
 详见 `docs/GRAPHS.md`。
+
+Graph Eval 可以聚合分析：
+
+```bash
+evo-harness graph eval summary \
+  --graph edu.explain-concept.graph \
+  --save
+```

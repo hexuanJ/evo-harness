@@ -13,6 +13,7 @@ from .loop import AgentLoop
 from .model import OpenAICompatibleModel
 from .policy import Policy
 from .tools import ToolRegistry
+from .graph_verifier import run_verifier_checks
 
 
 END = "END"
@@ -40,6 +41,9 @@ class GraphNode:
     allowed_tools: list[str] = field(default_factory=list)
     structured_output: bool = False
     output_schema: dict[str, Any] = field(default_factory=dict)
+    checks: list[dict[str, Any]] = field(default_factory=list)
+    route_output_path: str | None = None
+    routes: dict[str, str] = field(default_factory=dict)
 
     allow_output_write: bool = False
     max_steps: int = 4
@@ -68,7 +72,7 @@ class GraphDefinition:
                     f"node {name} references unknown next node: {node.next_node}"
                 )
 
-            if node.kind not in {"tool", "llm"}:
+            if node.kind not in {"tool", "llm", "verifier"}:
                 raise GraphValidationError(f"node {name} has invalid kind: {node.kind}")
 
             if node.kind == "tool":
@@ -86,6 +90,32 @@ class GraphDefinition:
                 if node.structured_output and not node.output_schema:
                     raise GraphValidationError(
                         f"structured llm node {name} missing output_schema"
+                    )
+
+            if node.kind == "verifier":
+                if not node.checks:
+                    raise GraphValidationError(f"verifier node {name} has no checks")
+                if not node.route_output_path:
+                    raise GraphValidationError(
+                        f"verifier node {name} missing route_output_path"
+                    )
+                if not node.routes:
+                    raise GraphValidationError(f"verifier node {name} has no routes")
+
+            if node.routes:
+                unknown_routes = [
+                    target
+                    for target in node.routes.values()
+                    if target != END and target not in self.nodes
+                ]
+                if unknown_routes:
+                    raise GraphValidationError(
+                        f"node {name} routes to unknown nodes: "
+                        f"{', '.join(sorted(unknown_routes))}"
+                    )
+                if not node.route_output_path:
+                    raise GraphValidationError(
+                        f"conditional node {name} missing route_output_path"
                     )
 
 
@@ -419,6 +449,30 @@ class GraphRunner:
         )
         return value
 
+    async def _run_verifier_node(
+        self,
+        run_id: str,
+        node: GraphNode,
+        context: dict[str, Any],
+    ) -> dict[str, Any]:
+        await self._emit(
+            run_id,
+            "graph.verifier.started",
+            {"node": node.name, "checks": node.checks},
+        )
+        output = run_verifier_checks(context, node.checks)
+        await self._emit(
+            run_id,
+            "graph.verifier.finished",
+            {
+                "node": node.name,
+                "status": output["status"],
+                "results": output["results"],
+                "failures": output["failures"],
+            },
+        )
+        return output
+
     async def run(
         self,
         graph: GraphDefinition,
@@ -527,6 +581,7 @@ class GraphRunner:
             node = graph.nodes[active_node]
             executed.append(node.name)
             context = self._context(state.inputs, state)
+            next_node = node.next_node
 
             await self._emit(
                 run_id,
@@ -555,6 +610,10 @@ class GraphRunner:
                     if node.kind == "tool":
                         output = await self._run_tool_node(
                             run_id, graph, node, context
+                        )
+                    elif node.kind == "verifier":
+                        output = await self._run_verifier_node(
+                            run_id, node, context
                         )
                     else:
                         assert node.task_template is not None
@@ -609,11 +668,23 @@ class GraphRunner:
                 validate_against_schema(output, node.output_schema, node.name)
 
             state.outputs[node.name] = output
+
+            if node.routes and node.route_output_path:
+                current: Any = output
+                found = True
+                for part in node.route_output_path.split("."):
+                    if not isinstance(current, dict) or part not in current:
+                        found = False
+                        break
+                    current = current[part]
+                route_value = current if found else None
+                next_node = node.routes.get(str(route_value), node.next_node)
+
             self.checkpoint_store.save(
                 run_id,
                 graph.id,
                 "running",
-                node.next_node,
+                next_node,
                 state,
                 executed,
             )
@@ -623,12 +694,13 @@ class GraphRunner:
                 {
                     "node": node.name,
                     "output": output,
+                    "next_node": next_node,
                     "checkpoint": str(
                         self.checkpoint_store.path_for(run_id)
                     ),
                 },
             )
-            active_node = node.next_node
+            active_node = next_node
 
         final_output = state.outputs.get(executed[-1]) if executed else None
         self.checkpoint_store.save(

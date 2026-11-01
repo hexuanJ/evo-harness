@@ -192,3 +192,38 @@ python3 scripts/check_env.py
   - tool errors and max-step failures: 0.
 - Same-ID direct subset EM/F1: 0.2000 / 0.2911.
 - Delta EM/F1: +0.5667 / +0.5913.
+
+## v0.8 Conditional Routing and Eval Summary
+
+- Added deterministic `verifier` graph nodes.
+- Added node-level checks for:
+  - `exists`;
+  - `equals` / `not_equals`;
+  - `contains` / `not_contains`;
+  - `len_equals` / `len_gte` / `len_lte`;
+  - `regex`.
+- Added conditional routing via `route_output_path` and `routes`.
+- Added protection through the existing `max_node_executions` loop guard.
+- Added Graph Eval Summary aggregation:
+  - case pass rate;
+  - check pass rate;
+  - per-verifier pass/fail statistics;
+  - failure details;
+  - average durations;
+  - saved JSON/Markdown reports.
+- Added CLI:
+  - `evo-harness graph eval summary`.
+- Added tests for verifier checks, conditional pass/fail routing, invalid routes,
+  eval report aggregation, filtering, and summary persistence.
+- Tests increased from 30 to 34.
+
+## v0.8 Regression Checks
+
+- Education graph regression:
+  - explanation graph 1/1 passed;
+  - quiz graph 1/1 passed.
+- SQuAD 10-sample smoke regression:
+  - EvoHarness EM/F1: 1.0000 / 1.0000;
+  - same-ID direct subset EM/F1: 0.2000 / 0.3000;
+  - completion, evidence reading, valid format: 10/10;
+  - tool errors and max-step failures: 0.

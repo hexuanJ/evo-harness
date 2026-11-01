@@ -1,4 +1,4 @@
-# EvoHarness Graph Runner v0.7
+# EvoHarness Graph Runner v0.8
 
 ## 1. 为什么从 AgentLoop 升级到 Graph
 
@@ -53,6 +53,7 @@ Node 是流程中的一个阶段。
 |---|---|
 | `tool` | 直接执行一个 policy-checked 工具，不调用模型 |
 | `llm` | 通过 scoped AgentLoop 调用模型，可选择性调用工具 |
+| `verifier` | 基于确定性规则检查 State，并驱动条件路由 |
 
 教育 graph 的节点：
 
@@ -61,6 +62,37 @@ read_material：tool node，读取教材；
 concept_planner：llm node，输出结构化 JSON；
 education_writer：llm node，输出最终 Markdown。
 ```
+
+### Conditional Routing
+
+verifier node 可以根据检查结果选择不同路径：
+
+```text
+quality_check
+  status=pass -> writer
+  status=fail -> reviser
+```
+
+路由字段：
+
+```text
+checks：确定性检查；
+route_output_path：从 verifier output 读取哪个字段；
+routes：字段值到下一节点的映射；
+next_node：没有命中路由时的默认路径。
+```
+
+支持的操作：
+
+```text
+exists
+equals / not_equals
+contains / not_contains
+len_equals / len_gte / len_lte
+regex
+```
+
+路由循环仍受 `max_node_executions` 保护，因此不会无限重写。
 
 ### State
 
@@ -262,6 +294,40 @@ evo-harness graph eval report \
 ```text
 .evo/graph_evals/<eval_id>.json
 .evo/graph_evals/<eval_id>.md
+```
+
+## Graph Eval Summary
+
+单个 eval report 只能看一次运行。Summary 聚合多次运行，找出薄弱 verifier。
+
+```bash
+evo-harness graph eval summary \
+  --graph edu.explain-concept.graph \
+  --save
+```
+
+不筛选 graph 时可汇总全部：
+
+```bash
+evo-harness graph eval summary --save
+```
+
+Summary 输出：
+
+```text
+case 通过率；
+check 通过率；
+每个 verifier 的通过/失败次数；
+失败明细；
+平均耗时；
+每个 case 的结果。
+```
+
+报告位置：
+
+```text
+.evo/graph_eval_summaries/<summary_id>.json
+.evo/graph_eval_summaries/<summary_id>.md
 ```
 
 ## 3. Trace 事件

@@ -296,3 +296,36 @@ EvoHarness 30/30 读取 evidence；
 ```text
 benchmarks/squad/v0.7-n30-regression.json
 ```
+
+## 10. v0.8 SQuAD 轻量回归
+
+加入 Conditional Routing 和 Graph Eval Summary 后，重新运行前 10 个 hash 排序样本：
+
+| Mode | Count | EM | F1 | Valid Format |
+|---|---:|---:|---:|---:|
+| direct subset | 10 | 0.2000 | 0.3000 | 1.0000 |
+| EvoHarness v0.8 agent | 10 | **1.0000** | **1.0000** | 1.0000 |
+| delta | — | **+0.8000** | **+0.7000** | +0.0000 |
+
+行为指标：
+
+```text
+completion：10/10；
+context read：10/10；
+valid format：10/10；
+tool errors：0；
+max-step failures：0。
+```
+
+说明：
+
+```text
+这是小样本回归，用于确认 v0.8 架构改动没有伤害 AgentLoop；
+不能把 10/10 外推为完整 SQuAD 性能。
+```
+
+摘要：
+
+```text
+benchmarks/squad/v0.8-n10-regression.json
+```

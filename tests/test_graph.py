@@ -197,3 +197,118 @@ def test_graph_failure_is_resumable_from_failed_node(tmp_path: Path):
     assert resumed.resumed is True
     assert resumed.executed_nodes == ["read_material", "plan", "write"]
     assert resumed.final_output == {"text": "## 核心定义\n完成"}
+
+
+def build_conditional_graph() -> GraphDefinition:
+    reader = GraphNode(
+        name="read_material",
+        kind="tool",
+        description="read",
+        next_node="quality_check",
+        tool_name="fs_read",
+        args_template={"path": "{material_path}"},
+        output_map={"material": "data.content"},
+    )
+    quality_check = GraphNode(
+        name="quality_check",
+        kind="verifier",
+        description="route based on material length",
+        next_node="END",
+        route_output_path="status",
+        routes={"pass": "END", "fail": "short_material_check"},
+        checks=[
+            {
+                "name": "long_material",
+                "path": "read_material.material",
+                "op": "len_gte",
+                "value": 20,
+            }
+        ],
+    )
+    short_material_check = GraphNode(
+        name="short_material_check",
+        kind="verifier",
+        description="confirm repair branch ran",
+        route_output_path="status",
+        routes={"pass": "END"},
+        checks=[
+            {
+                "name": "contains_material",
+                "path": "read_material.material",
+                "op": "contains",
+                "value": "short",
+            }
+        ],
+    )
+    return GraphDefinition(
+        id="conditional.graph",
+        name="Conditional Graph",
+        description="test",
+        scenario="test",
+        skill_id=None,
+        input_schema={
+            "type": "object",
+            "required": ["material_path"],
+            "properties": {"material_path": {"type": "string"}},
+        },
+        start="read_material",
+        nodes={
+            "read_material": reader,
+            "quality_check": quality_check,
+            "short_material_check": short_material_check,
+        },
+    )
+
+
+def test_conditional_graph_routes_pass_and_fail(tmp_path: Path):
+    runner = GraphRunner(
+        model=FakeModel(),
+        registry=default_registry(),
+        policy=default_policy(tmp_path),
+        event_store=JsonlEventStore(tmp_path / "runs"),
+        checkpoint_store=GraphCheckpointStore(tmp_path / "checkpoints"),
+    )
+    graph = build_conditional_graph()
+
+    long_material = tmp_path / "long.md"
+    long_material.write_text("x" * 30, encoding="utf-8")
+    passed = asyncio.run(runner.run(graph, {"material_path": "long.md"}))
+    assert passed.status == "completed"
+    assert passed.executed_nodes == ["read_material", "quality_check"]
+    assert passed.final_output["status"] == "pass"
+
+    short_material = tmp_path / "short.md"
+    short_material.write_text("short", encoding="utf-8")
+    failed = asyncio.run(runner.run(graph, {"material_path": "short.md"}))
+    assert failed.status == "completed"
+    assert failed.executed_nodes == [
+        "read_material",
+        "quality_check",
+        "short_material_check",
+    ]
+    assert failed.final_output["status"] == "pass"
+
+
+def test_graph_validation_rejects_unknown_route(tmp_path: Path):
+    graph = build_conditional_graph()
+    broken_node = graph.nodes["quality_check"]
+    broken = GraphDefinition(
+        **{
+            **graph.__dict__,
+            "nodes": {
+                **graph.nodes,
+                "quality_check": GraphNode(
+                    **{
+                        **broken_node.__dict__,
+                        "routes": {"pass": "END", "fail": "missing"},
+                    }
+                ),
+            },
+        }
+    )
+    try:
+        broken.validate()
+    except Exception as exc:
+        assert "routes to unknown nodes" in str(exc)
+    else:
+        raise AssertionError("expected GraphValidationError")

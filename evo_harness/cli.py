@@ -26,6 +26,12 @@ from .graph_eval import (
     find_graph_eval_report,
     list_graph_eval_cases,
 )
+from .graph_eval_summary import (
+    load_graph_eval_reports,
+    render_graph_eval_summary,
+    save_graph_eval_summary,
+    summarize_graph_eval_reports,
+)
 from .graphs import get_builtin_graph, list_builtin_graphs
 from .loop import AgentLoop
 from .model import OpenAICompatibleModel
@@ -419,6 +425,34 @@ async def async_graph_eval_run(
     print_graph_eval_reports(reports)
 
 
+def graph_eval_summary(
+    graph_id: str | None,
+    reports_dir: Path,
+    save: bool,
+) -> None:
+    reports = load_graph_eval_reports(reports_dir, graph_id)
+    if not reports:
+        raise ValueError(f"no graph eval reports found in: {reports_dir}")
+
+    summary = summarize_graph_eval_reports(
+        reports,
+        graph_id=graph_id,
+        reports_dir=reports_dir,
+    )
+    if save:
+        output_root = Path(".evo/graph_eval_summaries")
+        json_path, md_path = save_graph_eval_summary(summary, output_root)
+    else:
+        json_path = Path("<stdout>")
+        md_path = Path("<stdout>")
+
+    print(json.dumps(summary.to_dict(), ensure_ascii=False, indent=2, default=str))
+    print(f"\n{render_graph_eval_summary(summary)}")
+    if save:
+        print(f"JSON summary: {json_path}")
+        print(f"Markdown summary: {md_path}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="evo-harness")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -722,6 +756,24 @@ def main() -> None:
         help="Graph eval reports directory",
     )
 
+    graph_eval_summary_parser = graph_eval_sub.add_parser(
+        "summary", help="Aggregate existing graph eval reports"
+    )
+    graph_eval_summary_parser.add_argument(
+        "--graph",
+        help="Filter by graph id; omit to summarize all graphs",
+    )
+    graph_eval_summary_parser.add_argument(
+        "--reports-dir",
+        default=".evo/graph_evals",
+        help="Graph eval reports directory, defaults to .evo/graph_evals",
+    )
+    graph_eval_summary_parser.add_argument(
+        "--save",
+        action="store_true",
+        help="Save JSON and Markdown summary under .evo/graph_eval_summaries",
+    )
+
     args = parser.parse_args()
 
     if args.command == "run":
@@ -879,6 +931,9 @@ def main() -> None:
                                 "tool_name": node.tool_name,
                                 "structured_output": node.structured_output,
                                 "allow_output_write": node.allow_output_write,
+                                "checks": node.checks,
+                                "route_output_path": node.route_output_path,
+                                "routes": node.routes,
                                 "max_steps": node.max_steps,
                                 "retries": node.retries,
                             }
@@ -961,3 +1016,13 @@ def main() -> None:
                 report, path = found
                 print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
                 print(f"\nMarkdown report: {path.with_suffix('.md')}")
+
+            if args.graph_eval_command == "summary":
+                try:
+                    graph_eval_summary(
+                        graph_id=args.graph,
+                        reports_dir=Path(args.reports_dir).resolve(),
+                        save=args.save,
+                    )
+                except (FileNotFoundError, ValueError) as exc:
+                    parser.error(str(exc))
