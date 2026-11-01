@@ -6,6 +6,14 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .benchmarks import (
+    HotpotQABenchmark,
+    build_hotpot_agent,
+    build_hotpot_direct_agent,
+    compare_benchmark_reports,
+    load_benchmark_report,
+    render_benchmark_markdown,
+)
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
 from .loop import AgentLoop
@@ -170,6 +178,56 @@ async def async_eval_run(
     print_eval_reports(reports)
 
 
+def print_benchmark_report(report: dict[str, Any], report_path: Path) -> None:
+    summary = report.get("summary", {})
+    print("\n=== Benchmark Summary ===")
+    print(f"Benchmark ID: {report.get('benchmark_id')}")
+    print(f"Mode: {report.get('mode')}")
+    print(f"Model: {report.get('model')}")
+    print(f"Count: {summary.get('count', 0)}")
+    print(f"EM: {summary.get('em', 0):.4f}")
+    print(f"F1: {summary.get('f1', 0):.4f}")
+    print(f"Completion: {summary.get('completed_rate', 0):.4f}")
+    print(f"Context read: {summary.get('context_read_rate', 0):.4f}")
+    print(f"Valid answer format: {summary.get('answer_format_rate', 0):.4f}")
+    print(f"Errors: {summary.get('error_count', 0)}")
+    print(f"Max-step failures: {summary.get('max_steps_count', 0)}")
+    print(f"JSON report: {report_path}")
+    print(f"Markdown report: {report_path.with_suffix('.md')}")
+
+
+async def async_benchmark_hotpotqa(
+    dataset_path: Path,
+    benchmark_root: Path,
+    mode: str,
+    limit: int | None,
+    offset: int,
+    level: str | None,
+    question_type: str | None,
+    balanced: bool,
+    max_steps: int,
+    reports_dir: Path,
+) -> None:
+    benchmark = HotpotQABenchmark(
+        agent_builder=lambda workspace: build_hotpot_agent(workspace, max_steps),
+        direct_agent_builder=build_hotpot_direct_agent(max_steps),
+        reports_dir=reports_dir,
+        max_steps=max_steps,
+    )
+    report = await benchmark.run(
+        dataset_path=dataset_path,
+        benchmark_root=benchmark_root,
+        mode=mode,
+        limit=limit,
+        offset=offset,
+        level=level,
+        question_type=question_type,
+        balanced=balanced,
+    )
+    path = reports_dir / f"{report.benchmark_id}.json"
+    print_benchmark_report(report.to_dict(), path)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="evo-harness")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -262,6 +320,78 @@ def main() -> None:
         help="Eval reports directory, defaults to .evo/evals",
     )
 
+    benchmark_parser = sub.add_parser("benchmark", help="Run public agent benchmarks")
+    benchmark_sub = benchmark_parser.add_subparsers(
+        dest="benchmark_command", required=True
+    )
+
+    hotpot_parser = benchmark_sub.add_parser("hotpotqa", help="Run HotpotQA Distractor")
+    hotpot_parser.add_argument(
+        "--mode",
+        choices=["agent", "direct"],
+        default="agent",
+        help="agent reads isolated evidence files; direct is a no-context baseline",
+    )
+    hotpot_parser.add_argument("--limit", type=int, default=5)
+    hotpot_parser.add_argument("--offset", type=int, default=0)
+    hotpot_parser.add_argument(
+        "--level",
+        choices=["easy", "medium", "hard"],
+        help="Filter by HotpotQA level",
+    )
+    hotpot_parser.add_argument(
+        "--question-type",
+        choices=["bridge", "comparison"],
+        help="Filter by question type",
+    )
+    hotpot_parser.add_argument(
+        "--balanced",
+        action="store_true",
+        help="Take the same number of samples from each level",
+    )
+    hotpot_parser.add_argument(
+        "--dataset",
+        default="/data/xhjia/agent-harness-lab/datasets/hotpotqa/distractor/validation.parquet",
+        help="HotpotQA validation parquet path",
+    )
+    hotpot_parser.add_argument(
+        "--benchmark-root",
+        default="/data/xhjia/agent-harness-lab/tmp/evo-harness/hotpotqa",
+        help="Directory for isolated benchmark workspaces",
+    )
+    hotpot_parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=6,
+        help="Maximum agent loop steps per benchmark case",
+    )
+    hotpot_parser.add_argument(
+        "--reports-dir",
+        default=".evo/benchmarks/hotpotqa",
+        help="Benchmark reports directory",
+    )
+
+    benchmark_report_parser = benchmark_sub.add_parser(
+        "report", help="Show one benchmark report"
+    )
+    benchmark_report_parser.add_argument("benchmark_id", help="Benchmark report ID")
+    benchmark_report_parser.add_argument(
+        "--reports-dir",
+        default=".evo/benchmarks/hotpotqa",
+        help="Benchmark reports directory",
+    )
+
+    benchmark_compare_parser = benchmark_sub.add_parser(
+        "compare", help="Compare two benchmark reports"
+    )
+    benchmark_compare_parser.add_argument("baseline", help="Baseline benchmark ID")
+    benchmark_compare_parser.add_argument("treatment", help="Treatment benchmark ID")
+    benchmark_compare_parser.add_argument(
+        "--reports-dir",
+        default=".evo/benchmarks/hotpotqa",
+        help="Benchmark reports directory",
+    )
+
     args = parser.parse_args()
 
     if args.command == "run":
@@ -326,3 +456,51 @@ def main() -> None:
             report, path = found
             print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
             print(f"\nMarkdown report: {path.with_suffix('.md')}")
+
+    if args.command == "benchmark":
+        if args.benchmark_command == "hotpotqa":
+            try:
+                asyncio.run(
+                    async_benchmark_hotpotqa(
+                        dataset_path=Path(args.dataset).resolve(),
+                        benchmark_root=Path(args.benchmark_root).resolve(),
+                        mode=args.mode,
+                        limit=args.limit,
+                        offset=args.offset,
+                        level=args.level,
+                        question_type=args.question_type,
+                        balanced=args.balanced,
+                        max_steps=args.max_steps,
+                        reports_dir=Path(args.reports_dir).resolve(),
+                    )
+                )
+            except (FileNotFoundError, ValueError, KeyError) as exc:
+                parser.error(str(exc))
+
+        if args.benchmark_command == "report":
+            found = load_benchmark_report(
+                Path(args.reports_dir).resolve(), args.benchmark_id
+            )
+            if found is None:
+                parser.error(f"benchmark report not found: {args.benchmark_id}")
+
+            report, path = found
+            print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+            print_benchmark_report(report, path)
+
+        if args.benchmark_command == "compare":
+            baseline_found = load_benchmark_report(
+                Path(args.reports_dir).resolve(), args.baseline
+            )
+            treatment_found = load_benchmark_report(
+                Path(args.reports_dir).resolve(), args.treatment
+            )
+            if baseline_found is None:
+                parser.error(f"baseline report not found: {args.baseline}")
+            if treatment_found is None:
+                parser.error(f"treatment report not found: {args.treatment}")
+
+            comparison = compare_benchmark_reports(
+                baseline_found[0], treatment_found[0]
+            )
+            print(json.dumps(comparison, ensure_ascii=False, indent=2))

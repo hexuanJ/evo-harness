@@ -1,0 +1,595 @@
+from __future__ import annotations
+
+import json
+import re
+import string
+import time
+import uuid
+from collections import Counter
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+import duckdb
+
+from .events import JsonlEventStore
+from .loop import AgentLoop
+from .model import OpenAICompatibleModel
+from .policy import Policy
+from .tools import Tool, ToolRegistry, fs_read, list_workspace
+
+
+HOTPOT_SYSTEM_PROMPT = """You are EvoHarness in a deterministic HotpotQA evaluation.
+
+Rules:
+1. Use only evidence supplied by the benchmark workspace.
+2. Do not use external web pages.
+3. Prefer short, exact entity, number, or yes/no answers.
+4. Do not output explanations unless explicitly requested.
+5. The final line must be exactly:
+FINAL_ANSWER: <short answer>
+"""
+
+
+@dataclass
+class BenchmarkItem:
+    id: str
+    question: str
+    answer: str
+    level: str
+    type: str
+    context: dict[str, Any] | None = None
+
+
+@dataclass
+class BenchmarkResult:
+    item_id: str
+    level: str
+    question_type: str
+    question: str
+    gold_answer: str
+    predicted_answer: str
+    raw_answer: str
+    em: float
+    f1: float
+    correct: bool
+    completed: bool
+    max_steps_reached: bool
+    run_error: bool
+    duration_seconds: float
+    tool_calls: int
+    tool_errors: int
+    context_file_read: bool
+    answer_format_valid: bool
+    run_id: str
+    trace_path: str | None = None
+    error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class BenchmarkReport:
+    benchmark_id: str
+    benchmark: str
+    mode: str
+    model: str
+    dataset_path: str
+    started_at: float
+    limit: int | None
+    offset: int
+    level: str | None
+    max_steps: int
+    summary: dict[str, Any] = field(default_factory=dict)
+    results: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def load_hotpotqa_items(
+    dataset_path: Path,
+    limit: int | None = 5,
+    offset: int = 0,
+    level: str | None = None,
+    question_type: str | None = None,
+    balanced: bool = False,
+) -> list[BenchmarkItem]:
+    """Load deterministic HotpotQA rows from the official parquet export."""
+
+    if not dataset_path.exists():
+        raise FileNotFoundError(f"benchmark dataset not found: {dataset_path}")
+
+    con = duckdb.connect()
+    table = f"read_parquet('{dataset_path}')"
+    clauses: list[str] = []
+    params: list[Any] = []
+
+    if level:
+        clauses.append("level = ?")
+        params.append(level)
+    if question_type:
+        clauses.append("type = ?")
+        params.append(question_type)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+    if balanced:
+        sql = f"""
+        WITH ranked AS (
+          SELECT id, question, answer, level, type, context,
+                 row_number() OVER (PARTITION BY level ORDER BY id) AS rn
+          FROM {table}
+          {where}
+        )
+        SELECT id, question, answer, level, type, context
+        FROM ranked
+        WHERE rn <= ?
+        ORDER BY level, id
+        """
+        rows = con.execute(sql, [*params, limit]).fetchall()
+    else:
+        sql = f"""
+        SELECT id, question, answer, level, type, context
+        FROM {table}
+        {where}
+        ORDER BY id
+        LIMIT ? OFFSET ?
+        """
+        rows = con.execute(sql, [*params, limit, offset]).fetchall()
+
+    return [
+        BenchmarkItem(
+            id=row[0],
+            question=row[1],
+            answer=row[2],
+            level=row[3],
+            type=row[4],
+            context=row[5],
+        )
+        for row in rows
+    ]
+
+
+def prepare_hotpot_case(
+    item: BenchmarkItem,
+    benchmark_root: Path,
+    mode: str,
+) -> Path:
+    """Create one isolated workspace per question to avoid cross-sample leakage."""
+
+    safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", item.id)
+    workspace = benchmark_root / f"case_{safe_id}"
+    workspace.mkdir(parents=True, exist_ok=True)
+
+    if mode == "agent":
+        contexts: list[dict[str, str]] = []
+        raw_context = item.context or {}
+        titles = raw_context.get("title", [])
+        sentences = raw_context.get("sentences", [])
+        for title, sentence_list in zip(titles, sentences):
+            contexts.append(
+                {
+                    "title": title,
+                    "text": "".join(sentence_list).strip(),
+                }
+            )
+        payload = {
+            "dataset": "HotpotQA Distractor validation",
+            "question_id": item.id,
+            "candidate_contexts": contexts,
+        }
+        (workspace / "contexts.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    # Remove outputs from previous runs of the same deterministic case.
+    output = workspace / "output"
+    if output.exists():
+        for path in output.glob("**/*"):
+            if path.is_file():
+                path.unlink()
+
+    return workspace
+
+
+def extract_final_answer(raw_answer: str) -> str:
+    """Extract the benchmark answer while preserving a useful raw transcript."""
+
+    matches = re.findall(r"FINAL_ANSWER\s*:\s*(.+)", raw_answer, flags=re.IGNORECASE)
+    if matches:
+        answer = matches[-1].strip()
+    else:
+        lines = [line.strip() for line in raw_answer.splitlines() if line.strip()]
+        answer = lines[-1] if lines else ""
+
+    answer = answer.strip().strip('"').strip("'")
+    answer = re.sub(r"^\**\s*", "", answer)
+    answer = re.sub(r"\s*\**$", "", answer)
+    return answer
+
+
+def normalize_answer(value: str) -> list[str]:
+    """HotpotQA-style normalization for EM and token-F1."""
+
+    text = value.lower()
+    text = "".join(ch for ch in text if ch not in set(string.punctuation))
+    text = re.sub(r"\b(a|an|the)\b", " ", text)
+    return text.split()
+
+
+def exact_match(predicted: str, gold: str) -> float:
+    return float(normalize_answer(predicted) == normalize_answer(gold))
+
+
+def token_f1(predicted: str, gold: str) -> float:
+    prediction_tokens = normalize_answer(predicted)
+    gold_tokens = normalize_answer(gold)
+    common = Counter(prediction_tokens) & Counter(gold_tokens)
+    num_same = sum(common.values())
+    if not prediction_tokens or not gold_tokens:
+        return float(prediction_tokens == gold_tokens)
+    if num_same == 0:
+        return 0.0
+
+    precision = num_same / len(prediction_tokens)
+    recall = num_same / len(gold_tokens)
+    return 2 * precision * recall / (precision + recall)
+
+
+def build_hotpot_agent(workspace: Path, max_steps: int = 6) -> AgentLoop:
+    policy = Policy(
+        workspace_root=workspace,
+        http_allow_domains=set(),
+        max_steps=max_steps,
+        allow_output_write=False,
+        allow_general_write=False,
+    )
+    registry = ToolRegistry()
+    registry.register(
+        Tool(
+            name="fs_read",
+            description="Read a benchmark evidence file in the isolated workspace.",
+            parameters={
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+            handler=fs_read,
+        )
+    )
+    registry.register(
+        Tool(
+            name="list_workspace",
+            description="List files in the isolated benchmark workspace.",
+            parameters={
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+            },
+            handler=list_workspace,
+        )
+    )
+    return AgentLoop(
+        model=OpenAICompatibleModel(temperature=0.0),
+        registry=registry,
+        policy=policy,
+        event_store=JsonlEventStore(Path(".evo/runs")),
+        system_prompt=HOTPOT_SYSTEM_PROMPT,
+    )
+
+
+def build_hotpot_direct_agent(max_steps: int = 6) -> Callable[[Path], AgentLoop]:
+    """Build a no-tool baseline to isolate the value of harness evidence access."""
+
+    def build(workspace: Path) -> AgentLoop:
+        policy = Policy(
+            workspace_root=workspace,
+            http_allow_domains=set(),
+            max_steps=max_steps,
+            allow_output_write=False,
+            allow_general_write=False,
+        )
+        return AgentLoop(
+            model=OpenAICompatibleModel(temperature=0.0),
+            registry=ToolRegistry(),
+            policy=policy,
+            event_store=JsonlEventStore(Path(".evo/runs")),
+            system_prompt=HOTPOT_SYSTEM_PROMPT,
+        )
+
+    return build
+
+
+class HotpotQABenchmark:
+    """Run the public HotpotQA Distractor validation subset."""
+
+    def __init__(
+        self,
+        agent_builder: Callable[[Path], AgentLoop],
+        direct_agent_builder: Callable[[Path], AgentLoop] | None = None,
+        reports_dir: Path = Path(".evo/benchmarks/hotpotqa"),
+        max_steps: int = 6,
+    ):
+        self.agent_builder = agent_builder
+        self.direct_agent_builder = direct_agent_builder or agent_builder
+        self.reports_dir = Path(reports_dir)
+        self.max_steps = max_steps
+
+    def _task(self, item: BenchmarkItem, mode: str, workspace: Path) -> str:
+        if mode == "agent":
+            return (
+                "Read contexts.json in the workspace with fs_read. "
+                "It contains candidate passages and possibly distractors. "
+                "Identify the relevant passages, resolve multi-hop reasoning, "
+                "and answer the question using only those passages.\n\n"
+                f"Question: {item.question}\n\n"
+                "Give the final line as: FINAL_ANSWER: <short answer>"
+            )
+
+        return (
+            "Answer the question directly. If uncertain, provide your best short answer.\n\n"
+            f"Question: {item.question}\n\n"
+            "Give the final line as: FINAL_ANSWER: <short answer>"
+        )
+
+    def _evaluate_result(
+        self,
+        item: BenchmarkItem,
+        mode: str,
+        result,
+        duration: float,
+        error: str | None = None,
+    ) -> BenchmarkResult:
+        raw_answer = result.final_message if result is not None else ""
+        predicted = extract_final_answer(raw_answer)
+        tool_calls = result.tool_calls if result is not None else []
+        event_types = {event.get("type", "") for event in (result.events if result else [])}
+        em = exact_match(predicted, item.answer)
+        answer_format_valid = bool(
+            re.search(r"FINAL_ANSWER\s*:", raw_answer, flags=re.IGNORECASE)
+        )
+
+        return BenchmarkResult(
+            item_id=item.id,
+            level=item.level,
+            question_type=item.type,
+            question=item.question,
+            gold_answer=item.answer,
+            predicted_answer=predicted,
+            raw_answer=raw_answer,
+            em=em,
+            f1=token_f1(predicted, item.answer),
+            correct=em == 1.0,
+            completed="run.completed" in event_types,
+            max_steps_reached="run.stopped.max_steps" in event_types,
+            run_error=error is not None,
+            duration_seconds=round(duration, 6),
+            tool_calls=len(tool_calls),
+            tool_errors=sum(
+                1 for call in tool_calls if call.get("observation", {}).get("ok") is False
+            ),
+            context_file_read=mode == "agent"
+            and any(
+                call.get("tool") == "fs_read"
+                and call.get("observation", {}).get("ok") is True
+                and Path(str(call.get("args", {}).get("path", ""))).name == "contexts.json"
+                for call in tool_calls
+            ),
+            answer_format_valid=answer_format_valid,
+            run_id=result.run_id if result is not None else "",
+            trace_path=f".evo/runs/{result.run_id}.jsonl" if result is not None else None,
+            error=error,
+        )
+
+    async def run_case(
+        self,
+        item: BenchmarkItem,
+        benchmark_root: Path,
+        mode: str = "agent",
+    ) -> BenchmarkResult:
+        started = time.time()
+        if mode not in {"agent", "direct"}:
+            raise ValueError("mode must be 'agent' or 'direct'")
+
+        workspace = prepare_hotpot_case(item, benchmark_root, mode)
+        builder = self.direct_agent_builder if mode == "direct" else self.agent_builder
+        agent = builder(workspace)
+        task = self._task(item, mode, workspace)
+        result = None
+        error = None
+
+        try:
+            result = await agent.run(task)
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+
+        return self._evaluate_result(
+            item,
+            mode,
+            result,
+            time.time() - started,
+            error,
+        )
+
+    async def run(
+        self,
+        dataset_path: Path,
+        benchmark_root: Path,
+        mode: str = "agent",
+        limit: int | None = 5,
+        offset: int = 0,
+        level: str | None = None,
+        question_type: str | None = None,
+        balanced: bool = False,
+    ) -> BenchmarkReport:
+        items = load_hotpotqa_items(
+            dataset_path,
+            limit=limit,
+            offset=offset,
+            level=level,
+            question_type=question_type,
+            balanced=balanced,
+        )
+        results: list[BenchmarkResult] = []
+        for item in items:
+            results.append(await self.run_case(item, benchmark_root, mode))
+
+        total = len(results)
+        em_sum = sum(result.em for result in results)
+        f1_sum = sum(result.f1 for result in results)
+        completed = sum(1 for result in results if result.completed and not result.run_error)
+        context_reads = sum(1 for result in results if result.context_file_read)
+        valid_formats = sum(1 for result in results if result.answer_format_valid)
+        tool_errors = sum(result.tool_errors for result in results)
+        duration = sum(result.duration_seconds for result in results)
+
+        by_level: dict[str, dict[str, float | int]] = {}
+        for current_level in sorted({result.level for result in results}):
+            subset = [result for result in results if result.level == current_level]
+            by_level[current_level] = {
+                "count": len(subset),
+                "em": sum(result.em for result in subset) / len(subset),
+                "f1": sum(result.f1 for result in subset) / len(subset),
+            }
+
+        report = BenchmarkReport(
+            benchmark_id=uuid.uuid4().hex,
+            benchmark="hotpotqa-distractor-validation",
+            mode=mode,
+            model=OpenAICompatibleModel().model,
+            dataset_path=str(dataset_path),
+            started_at=time.time(),
+            limit=limit,
+            offset=offset,
+            level=level,
+            max_steps=self.max_steps,
+            results=[result.to_dict() for result in results],
+            summary={
+                "count": total,
+                "em": em_sum / total if total else 0.0,
+                "f1": f1_sum / total if total else 0.0,
+                "completed_rate": completed / total if total else 0.0,
+                "context_read_rate": context_reads / total if total else 0.0,
+                "answer_format_rate": valid_formats / total if total else 0.0,
+                "tool_errors": tool_errors,
+                "error_count": sum(1 for result in results if result.run_error),
+                "max_steps_count": sum(
+                    1 for result in results if result.max_steps_reached
+                ),
+                "total_duration_seconds": round(duration, 6),
+                "average_duration_seconds": round(duration / total, 6) if total else 0.0,
+                "by_level": by_level,
+            },
+        )
+        self._save_report(report)
+        return report
+
+    def _save_report(self, report: BenchmarkReport) -> None:
+        self.reports_dir.mkdir(parents=True, exist_ok=True)
+        path = self.reports_dir / f"{report.benchmark_id}.json"
+        path.write_text(
+            json.dumps(report.to_dict(), ensure_ascii=False, indent=2, default=str) + "\n",
+            encoding="utf-8",
+        )
+        (self.reports_dir / f"{report.benchmark_id}.md").write_text(
+            render_benchmark_markdown(report),
+            encoding="utf-8",
+        )
+
+
+def load_benchmark_report(
+    reports_dir: Path,
+    identifier: str,
+) -> tuple[dict[str, Any], Path] | None:
+    root = Path(reports_dir)
+    if not root.exists():
+        return None
+
+    for path in sorted(root.glob("*.json")):
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if report.get("benchmark_id") == identifier:
+            return report, path
+    return None
+
+
+def compare_benchmark_reports(
+    baseline: dict[str, Any],
+    treatment: dict[str, Any],
+) -> dict[str, Any]:
+    base_summary = baseline.get("summary", {})
+    treat_summary = treatment.get("summary", {})
+    return {
+        "baseline": {
+            "benchmark_id": baseline.get("benchmark_id"),
+            "mode": baseline.get("mode"),
+            "model": baseline.get("model"),
+            "em": base_summary.get("em", 0),
+            "f1": base_summary.get("f1", 0),
+            "count": base_summary.get("count", 0),
+        },
+        "treatment": {
+            "benchmark_id": treatment.get("benchmark_id"),
+            "mode": treatment.get("mode"),
+            "model": treatment.get("model"),
+            "em": treat_summary.get("em", 0),
+            "f1": treat_summary.get("f1", 0),
+            "count": treat_summary.get("count", 0),
+        },
+        "delta": {
+            "em": treat_summary.get("em", 0) - base_summary.get("em", 0),
+            "f1": treat_summary.get("f1", 0) - base_summary.get("f1", 0),
+        },
+    }
+
+
+def render_benchmark_markdown(report: BenchmarkReport | dict[str, Any]) -> str:
+    data = report.to_dict() if isinstance(report, BenchmarkReport) else report
+    summary = data.get("summary", {})
+    lines = [
+        f"# HotpotQA Benchmark {data.get('benchmark_id', '')}",
+        "",
+        f"- Mode: `{data.get('mode')}`",
+        f"- Model: `{data.get('model')}`",
+        f"- Count: {summary.get('count', 0)}",
+        f"- EM: `{summary.get('em', 0):.4f}`",
+        f"- F1: `{summary.get('f1', 0):.4f}`",
+        f"- Completion: `{summary.get('completed_rate', 0):.4f}`",
+        f"- Context read: `{summary.get('context_read_rate', 0):.4f}`",
+        f"- Valid answer format: `{summary.get('answer_format_rate', 0):.4f}`",
+        f"- Errors: `{summary.get('error_count', 0)}`",
+        f"- Max-step failures: `{summary.get('max_steps_count', 0)}`",
+        "",
+        "## Per-level",
+        "",
+        "| Level | Count | EM | F1 |",
+        "|---|---:|---:|---:|",
+    ]
+    for level, values in summary.get("by_level", {}).items():
+        lines.append(
+            f"| {level} | {values.get('count', 0)} | "
+            f"{values.get('em', 0):.4f} | {values.get('f1', 0):.4f} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## Cases",
+            "",
+            "| ID | Level | Gold | Predicted | EM | F1 | Evidence Read |",
+            "|---|---|---|---|---:|---:|---|",
+        ]
+    )
+    for result in data.get("results", []):
+        gold = str(result.get("gold_answer", "")).replace("|", "\\|")
+        predicted = str(result.get("predicted_answer", "")).replace("|", "\\|")
+        lines.append(
+            f"| `{result.get('item_id')}` | {result.get('level')} | {gold} | {predicted} | "
+            f"{result.get('em', 0):.0f} | {result.get('f1', 0):.3f} | "
+            f"{'yes' if result.get('context_file_read') else 'no'} |"
+        )
+
+    return "\n".join(lines) + "\n"

@@ -1,0 +1,193 @@
+# EvoHarness 公开 Benchmark
+
+## 1. 目标
+
+Benchmark 不是为了“看起来能跑”，而是为了回答三个问题：
+
+1. Harness 是否让同一个模型更准确？
+2. Harness 是否让输出更稳定？
+3. Harness 的工具行为是否可审计？
+
+因此当前采用同一模型、同一批样本、两种模式做对照：
+
+```text
+direct：裸 LLM，无工具、无证据文件。
+agent ：EvoHarness，隔离 workspace + fs_read/list_workspace + trace/policy。
+```
+
+## 2. 当前 benchmark
+
+```text
+HotpotQA Distractor validation
+来源：hotpotqa/hotpot_qa
+本地数据：/data/xhjia/agent-harness-lab/datasets/hotpotqa/distractor/validation.parquet
+样本：按 id 排序后的前 30 条
+模型：deepseek-flash
+温度：0.0
+指标：官方 normalized EM / token-F1
+```
+
+说明：官方 HotpotQA Distractor 任务会给模型若干候选上下文，其中包含支持证据和 distractor。  
+当前 agent 模式遵守这个设定：每个题有独立 workspace 和 `contexts.json`。  
+direct 模式则不给证据、不给工具，用同一个模型直接回答，用来衡量 harness 带来的增益。
+
+GAIA 也是很好的通用 Agent benchmark，但当前 Hugging Face 数据集是 gated；没有授权 token 时无法合规下载。后续拿到 token 后可以接同一个 benchmark runner 结构。
+
+## 3. 指标含义
+
+### EM，Exact Match
+
+归一化后判断预测答案和标准答案是否完全一致。
+
+归一化规则：
+
+```text
+转小写；
+删除标点；
+删除冠词 a / an / the；
+压缩空白。
+```
+
+例如：
+
+```text
+The Beatles == beatles
+a cat == cat
+Dog! != cat
+```
+
+### F1，Token F1
+
+把答案拆成 token，计算预测和标准答案的重叠。
+
+```text
+precision = overlap / prediction_tokens
+recall    = overlap / gold_tokens
+F1        = 2 * precision * recall / (precision + recall)
+```
+
+EM 过严，F1 更能反映“语义接近但措辞不同”的情况。
+
+### Harness 行为指标
+
+除准确率外，还记录：
+
+| 指标 | 含义 |
+|---|---|
+| `completed_rate` | Agent 是否正常完成 |
+| `context_read_rate` | Agent 是否读取了指定证据文件 |
+| `answer_format_rate` | 是否输出标准 `FINAL_ANSWER:` |
+| `tool_errors` | 工具失败次数 |
+| `error_count` | 异常终止数量 |
+| `max_steps_count` | 达到最大步数的数量 |
+| `duration_seconds` | 单题耗时 |
+
+## 4. v0.4 基线结果
+
+模型：`deepseek-flash`  
+温度：`0.0`  
+样本：`30`
+
+| Mode | EM | F1 | Format Valid | Context Read |
+|---|---:|---:|---:|---:|
+| direct / no tool | 0.5333 | 0.5989 | 0.7333 | 0.0000 |
+| EvoHarness agent | **0.6333** | **0.7865** | **1.0000** | 1.0000 |
+| delta | **+0.1000** | **+0.1876** | **+0.2667** | +1.0000 |
+
+混淆视角：
+
+| direct / agent | agent right | agent wrong |
+|---|---:|---:|
+| direct right | 16 | 0 |
+| direct wrong | 3 | 11 |
+
+解释：
+
+1. EvoHarness 没有把 direct 已经答对的题改错。
+2. 额外答对了 3 道 direct 答错的题。
+3. 11 道题仍然都错，说明当前单循环 Agent 的证据选择和答案规范化还有改进空间。
+4. direct 模式有 8/30 输出不符合规定格式；agent 模式是 30/30。
+
+完整可提交摘要：
+
+```text
+benchmarks/hotpotqa/v0.4-n30-deepseek-flash.json
+```
+
+## 5. 复现
+
+数据下载：
+
+```bash
+mkdir -p /data/xhjia/agent-harness-lab/datasets/hotpotqa/distractor
+curl -L --fail \
+  'https://hf-mirror.com/datasets/hotpotqa/hotpot_qa/resolve/main/distractor/validation-00000-of-00001.parquet' \
+  -o /data/xhjia/agent-harness-lab/datasets/hotpotqa/distractor/validation.parquet
+```
+
+跑 direct baseline：
+
+```bash
+evo-harness benchmark hotpotqa \
+  --mode direct \
+  --limit 30 \
+  --max-steps 4
+```
+
+跑 EvoHarness agent：
+
+```bash
+evo-harness benchmark hotpotqa \
+  --mode agent \
+  --limit 30 \
+  --max-steps 6
+```
+
+一键复现：
+
+```bash
+bash scripts/run_hotpotqa_benchmarks.sh
+```
+
+比较两个已有 report：
+
+```bash
+evo-harness benchmark compare \
+  1dcb7664e0d74fa1948d446100ebf369 \
+  ae7c89d3264e495f923fec07b7335468
+```
+
+## 6. 从 benchmark 看下一步架构
+
+当前结果说明工具和隔离 workspace 已经有价值，但还不足够强。
+
+下一步应该优先做：
+
+1. **Evidence Selector**
+   - 先从 10 个候选段落中选 2–4 个；
+   - 再让 Writer 基于 selected evidence 回答；
+   - 降低 distractor 干扰。
+
+2. **Graph Runner**
+   - 把当前单循环改成显式业务图；
+   - 节点：reader → evidence selector → reasoner → answer verifier。
+
+3. **Answer Canonicalizer**
+   - 专门处理“Yoruba”与“Yoruba people”这类规范化差异；
+   - 不修改 gold，也不放宽评分，只在生成端做 canonical answer。
+
+4. **Failure Taxonomy**
+   - 给 11 个 both-wrong case 标注失败类型；
+   - 区分检索失败、证据阅读失败、推理失败、答案格式失败。
+
+5. **更大样本**
+   - 30 条适合快速迭代；
+   - 简历/报告建议至少 200–500 条；
+   - 正式论文级比较再做完整 7405 条或随机采样并给置信区间。
+
+## 7. 当前边界
+
+1. 当前不是 fullwiki 检索版 HotpotQA，而是 Distractor 提供上下文版。
+2. direct baseline 不是官方 baseline，而是用来衡量同一模型的 harness 增益。
+3. 30 条样本可以指导工程迭代，但不能声明统计显著性。
+4. 没有做多 seed；后续应至少重复 3 次或使用更大样本。

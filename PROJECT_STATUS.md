@@ -76,3 +76,20 @@ python3 scripts/check_env.py
   - 2 cases for `edu.generate-quiz`.
 - Skill-load and input-validation errors now produce auditable eval reports.
 - Tests increased from 7 to 12.
+
+## v0.4 Benchmark Layer
+
+- Added deterministic HotpotQA Distractor benchmark runner.
+- Added official normalized EM and token-F1 metrics.
+- Added direct/no-tool and EvoHarness agent 对照模式。
+- Added isolated per-question benchmark workspaces.
+- Added benchmark report, report query, and report comparison CLI.
+- Added evidence-read, answer-format, completion, tool-error, max-step, and latency metrics.
+- Fixed model temperature at 0 for benchmark reproducibility.
+- Added a 30-sample v0.4 baseline:
+  - direct EM/F1: 0.5333 / 0.5989;
+  - EvoHarness EM/F1: 0.6333 / 0.7865;
+  - valid format: 0.7333 vs 1.0000;
+  - no direct-correct case was made wrong by EvoHarness;
+  - 3 additional direct-wrong cases were answered correctly.
+- Tests increased from 13 to 17.

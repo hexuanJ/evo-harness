@@ -144,3 +144,24 @@ evo-harness eval report --run-id <eval_id_or_run_id>
 ```
 
 详细设计见 `docs/EVALS.md`。
+
+## Benchmarks
+
+当前支持 HotpotQA Distractor validation 的可复现对照实验：
+
+```bash
+# direct baseline: no tools, no context
+evo-harness benchmark hotpotqa --mode direct --limit 30
+
+# EvoHarness agent: isolated evidence workspace + fs_read/list_workspace
+evo-harness benchmark hotpotqa --mode agent --limit 30
+```
+
+v0.4，30 样本，`deepseek-flash`，温度 0：
+
+| Mode | EM | F1 | Valid Format |
+|---|---:|---:|---:|
+| direct | 0.5333 | 0.5989 | 0.7333 |
+| EvoHarness | 0.6333 | 0.7865 | 1.0000 |
+
+详见 `docs/BENCHMARKS.md`。

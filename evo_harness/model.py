@@ -39,6 +39,7 @@ class OpenAICompatibleModel:
         base_url: str | None = None,
         model: str | None = None,
         timeout: float = 120.0,
+        temperature: float = 0.2,
 ):
         load_dotenv()
         self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
@@ -48,6 +49,7 @@ class OpenAICompatibleModel:
         ).rstrip("/")
         self.model = model or os.environ.get("EVO_MODEL", "gpt-4.1-mini")
         self.timeout = timeout
+        self.temperature = temperature
 
     async def chat(
         self,
@@ -61,7 +63,7 @@ class OpenAICompatibleModel:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
-            "temperature": temperature,
+            "temperature": self.temperature,
         }
 
         if tools:

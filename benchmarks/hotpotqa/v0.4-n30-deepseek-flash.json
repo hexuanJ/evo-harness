@@ -1,0 +1,61 @@
+{
+  "benchmark": "hotpotqa-distractor-validation",
+  "setting": "provided-context agent vs no-tool direct baseline",
+  "model": "deepseek-flash",
+  "temperature": 0.0,
+  "sample": "first 30 validation rows ordered by id",
+  "count": 30,
+  "dataset_path": "/data/xhjia/agent-harness-lab/datasets/hotpotqa/distractor/validation.parquet",
+  "reports": {
+    "direct": "1dcb7664e0d74fa1948d446100ebf369",
+    "agent": "ae7c89d3264e495f923fec07b7335468"
+  },
+  "direct": {
+    "benchmark_id": "1dcb7664e0d74fa1948d446100ebf369",
+    "count": 30,
+    "em": 0.5333333333333333,
+    "f1": 0.5988888888888888,
+    "completed_rate": 1.0,
+    "context_read_rate": 0.0,
+    "answer_format_rate": 0.7333333333333333,
+    "tool_errors": 0,
+    "error_count": 0,
+    "max_steps_count": 0,
+    "total_duration_seconds": 221.905404,
+    "average_duration_seconds": 7.396847,
+    "by_level": {
+      "hard": {
+        "count": 30,
+        "em": 0.5333333333333333,
+        "f1": 0.5988888888888888
+      }
+    }
+  },
+  "agent": {
+    "benchmark_id": "ae7c89d3264e495f923fec07b7335468",
+    "count": 30,
+    "em": 0.6333333333333333,
+    "f1": 0.7864550264550265,
+    "completed_rate": 1.0,
+    "context_read_rate": 1.0,
+    "answer_format_rate": 1.0,
+    "tool_errors": 0,
+    "error_count": 0,
+    "max_steps_count": 0,
+    "total_duration_seconds": 68.017615,
+    "average_duration_seconds": 2.267254,
+    "by_level": {
+      "hard": {
+        "count": 30,
+        "em": 0.6333333333333333,
+        "f1": 0.7864550264550265
+      }
+    }
+  },
+  "confusion": {
+    "direct_right_agent_right": 16,
+    "direct_right_agent_wrong": 0,
+    "direct_wrong_agent_right": 3,
+    "both_wrong": 11
+  }
+}

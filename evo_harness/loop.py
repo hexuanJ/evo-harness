@@ -39,11 +39,13 @@ class AgentLoop:
         registry: ToolRegistry,
         policy: Policy,
         event_store: JsonlEventStore,
+        system_prompt: str | None = None,
     ):
         self.model = model
         self.registry = registry
         self.policy = policy
         self.event_store = event_store
+        self.system_prompt = system_prompt or SYSTEM_PROMPT
 
     async def _emit(
         self,
@@ -90,7 +92,7 @@ class AgentLoop:
             },
         )
 
-        system_content = SYSTEM_PROMPT
+        system_content = self.system_prompt
         if skill is not None:
             system_content = (
                 f"{SYSTEM_PROMPT}\n\n# Active Skill: {skill.id} v{skill.version}\n\n"
