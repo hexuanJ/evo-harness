@@ -76,6 +76,7 @@ EM 过严，F1 更能反映“语义接近但措辞不同”的情况。
 |---|---|
 | `completed_rate` | Agent 是否正常完成 |
 | `context_read_rate` | Agent 是否读取了指定证据文件 |
+| `evidence_select_rate` | Agent 是否先执行证据筛选 |
 | `answer_format_rate` | 是否输出标准 `FINAL_ANSWER:` |
 | `tool_errors` | 工具失败次数 |
 | `error_count` | 异常终止数量 |
@@ -112,6 +113,30 @@ EM 过严，F1 更能反映“语义接近但措辞不同”的情况。
 
 ```text
 benchmarks/hotpotqa/v0.4-n30-deepseek-flash.json
+```
+
+### 4.1 Evidence Selector 迭代
+
+根据 v0.4 失败复盘，新增通用工具 `select_evidence`。Agent 先按问题对候选段落打分，再只使用 selected evidence 推理。
+
+| Mode | EM | F1 | Evidence Selected | Full-context Read |
+|---|---:|---:|---:|---:|
+| direct / no tool | 0.5333 | 0.5989 | 0.0000 | 0.0000 |
+| agent / full context | 0.6333 | 0.7865 | 0.0000 | 1.0000 |
+| agent / evidence selector | 0.6333 | 0.7886 | 1.0000 | 0.0667 |
+
+结论：
+
+1. EM 保持不变，说明这 30 条里的准确率瓶颈不是简单的候选段落过多。
+2. F1 微升，输出没有退化。
+3. 30/30 题都执行了证据筛选，说明新工具行为稳定。
+4. 只有 2/30 题额外整读 `contexts.json`，上下文效率更好。
+5. 剩余失败主要集中在答案规范化和多跳证据结论不一致，不是简单的“没读到证据”。
+
+完整可提交摘要：
+
+```text
+benchmarks/hotpotqa/v0.4.1-n30-deepseek-flash-evidence-selector.json
 ```
 
 ## 5. 复现

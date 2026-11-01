@@ -16,7 +16,7 @@ from .events import JsonlEventStore
 from .loop import AgentLoop
 from .model import OpenAICompatibleModel
 from .policy import Policy
-from .tools import Tool, ToolRegistry, fs_read, list_workspace
+from .tools import Tool, ToolRegistry, fs_read, list_workspace, select_evidence
 
 
 HOTPOT_SYSTEM_PROMPT = """You are EvoHarness in a deterministic HotpotQA evaluation.
@@ -24,9 +24,11 @@ HOTPOT_SYSTEM_PROMPT = """You are EvoHarness in a deterministic HotpotQA evaluat
 Rules:
 1. Use only evidence supplied by the benchmark workspace.
 2. Do not use external web pages.
-3. Prefer short, exact entity, number, or yes/no answers.
-4. Do not output explanations unless explicitly requested.
-5. The final line must be exactly:
+3. Use select_evidence first to choose relevant passages from contexts.json.
+4. Prefer short, exact entity, number, or yes/no answers.
+5. Do not paraphrase or shorten a noun phrase unless necessary.
+6. Do not output explanations unless explicitly requested.
+7. The final line must be exactly:
 FINAL_ANSWER: <short answer>
 """
 
@@ -60,6 +62,7 @@ class BenchmarkResult:
     tool_calls: int
     tool_errors: int
     context_file_read: bool
+    evidence_selected: bool
     answer_format_valid: bool
     run_id: str
     trace_path: str | None = None
@@ -270,6 +273,22 @@ def build_hotpot_agent(workspace: Path, max_steps: int = 6) -> AgentLoop:
             handler=list_workspace,
         )
     )
+    registry.register(
+        Tool(
+            name="select_evidence",
+            description="Select relevant passages from contexts.json before reasoning.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "query": {"type": "string"},
+                    "top_k": {"type": "integer", "minimum": 1, "maximum": 10},
+                },
+                "required": ["path", "query"],
+            },
+            handler=select_evidence,
+        )
+    )
     return AgentLoop(
         model=OpenAICompatibleModel(temperature=0.0),
         registry=registry,
@@ -319,10 +338,10 @@ class HotpotQABenchmark:
     def _task(self, item: BenchmarkItem, mode: str, workspace: Path) -> str:
         if mode == "agent":
             return (
-                "Read contexts.json in the workspace with fs_read. "
+                "Call select_evidence on contexts.json with the full question as query. "
                 "It contains candidate passages and possibly distractors. "
-                "Identify the relevant passages, resolve multi-hop reasoning, "
-                "and answer the question using only those passages.\n\n"
+                "Use only the selected relevant passages, resolve multi-hop reasoning, "
+                "and answer the question.\n\n"
                 f"Question: {item.question}\n\n"
                 "Give the final line as: FINAL_ANSWER: <short answer>"
             )
@@ -372,6 +391,13 @@ class HotpotQABenchmark:
             context_file_read=mode == "agent"
             and any(
                 call.get("tool") == "fs_read"
+                and call.get("observation", {}).get("ok") is True
+                and Path(str(call.get("args", {}).get("path", ""))).name == "contexts.json"
+                for call in tool_calls
+            ),
+            evidence_selected=mode == "agent"
+            and any(
+                call.get("tool") == "select_evidence"
                 and call.get("observation", {}).get("ok") is True
                 and Path(str(call.get("args", {}).get("path", ""))).name == "contexts.json"
                 for call in tool_calls
@@ -440,6 +466,7 @@ class HotpotQABenchmark:
         f1_sum = sum(result.f1 for result in results)
         completed = sum(1 for result in results if result.completed and not result.run_error)
         context_reads = sum(1 for result in results if result.context_file_read)
+        selected = sum(1 for result in results if result.evidence_selected)
         valid_formats = sum(1 for result in results if result.answer_format_valid)
         tool_errors = sum(result.tool_errors for result in results)
         duration = sum(result.duration_seconds for result in results)
@@ -471,6 +498,7 @@ class HotpotQABenchmark:
                 "f1": f1_sum / total if total else 0.0,
                 "completed_rate": completed / total if total else 0.0,
                 "context_read_rate": context_reads / total if total else 0.0,
+                "evidence_select_rate": selected / total if total else 0.0,
                 "answer_format_rate": valid_formats / total if total else 0.0,
                 "tool_errors": tool_errors,
                 "error_count": sum(1 for result in results if result.run_error),
@@ -559,6 +587,7 @@ def render_benchmark_markdown(report: BenchmarkReport | dict[str, Any]) -> str:
         f"- F1: `{summary.get('f1', 0):.4f}`",
         f"- Completion: `{summary.get('completed_rate', 0):.4f}`",
         f"- Context read: `{summary.get('context_read_rate', 0):.4f}`",
+        f"- Evidence selected: `{summary.get('evidence_select_rate', 0):.4f}`",
         f"- Valid answer format: `{summary.get('answer_format_rate', 0):.4f}`",
         f"- Errors: `{summary.get('error_count', 0)}`",
         f"- Max-step failures: `{summary.get('max_steps_count', 0)}`",

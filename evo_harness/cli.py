@@ -189,6 +189,7 @@ def print_benchmark_report(report: dict[str, Any], report_path: Path) -> None:
     print(f"F1: {summary.get('f1', 0):.4f}")
     print(f"Completion: {summary.get('completed_rate', 0):.4f}")
     print(f"Context read: {summary.get('context_read_rate', 0):.4f}")
+    print(f"Evidence selected: {summary.get('evidence_select_rate', 0):.4f}")
     print(f"Valid answer format: {summary.get('answer_format_rate', 0):.4f}")
     print(f"Errors: {summary.get('error_count', 0)}")
     print(f"Max-step failures: {summary.get('max_steps_count', 0)}")

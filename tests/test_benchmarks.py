@@ -75,5 +75,6 @@ def test_benchmark_runner_scores_fake_agent(tmp_path: Path):
     assert result.em == 1.0
     assert result.f1 == 1.0
     assert result.context_file_read is True
+    assert result.evidence_selected is False
     assert result.answer_format_valid is True
     assert result.completed is True

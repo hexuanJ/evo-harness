@@ -164,4 +164,6 @@ v0.4，30 样本，`deepseek-flash`，温度 0：
 | direct | 0.5333 | 0.5989 | 0.7333 |
 | EvoHarness | 0.6333 | 0.7865 | 1.0000 |
 
+加入 `select_evidence` 工具后，EM 保持 0.6333，F1 提升到 0.7886，且 30/30 样本都先执行证据筛选。
+
 详见 `docs/BENCHMARKS.md`。

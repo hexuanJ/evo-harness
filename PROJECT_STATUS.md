@@ -93,3 +93,15 @@ python3 scripts/check_env.py
   - no direct-correct case was made wrong by EvoHarness;
   - 3 additional direct-wrong cases were answered correctly.
 - Tests increased from 13 to 17.
+
+## v0.4.1 Evidence Selector
+
+- Added the general `select_evidence` tool.
+- Added lexical evidence ranking for benchmark-style JSON context files.
+- Agent mode now selects relevant passages before reasoning.
+- 30-sample comparison after the architecture change:
+  - EM remained 0.6333;
+  - F1 increased from 0.7865 to 0.7886;
+  - evidence selection succeeded on 30/30 cases;
+  - only 2/30 cases still read the full context file.
+- Tests increased from 17 to 18.

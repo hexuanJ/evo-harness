@@ -1,0 +1,83 @@
+{
+  "benchmark": "hotpotqa-distractor-validation",
+  "setting": "provided-context agent variants vs no-tool direct baseline",
+  "model": "deepseek-flash",
+  "temperature": 0.0,
+  "sample": "first 30 validation rows ordered by id",
+  "count": 30,
+  "reports": {
+    "direct": "1dcb7664e0d74fa1948d446100ebf369",
+    "agent_full_context": "ae7c89d3264e495f923fec07b7335468",
+    "agent_evidence_selector": "84377be427ec4aabbf7370e984d2530a"
+  },
+  "direct": {
+    "benchmark_id": "1dcb7664e0d74fa1948d446100ebf369",
+    "count": 30,
+    "em": 0.5333333333333333,
+    "f1": 0.5988888888888888,
+    "completed_rate": 1.0,
+    "context_read_rate": 0.0,
+    "answer_format_rate": 0.7333333333333333,
+    "tool_errors": 0,
+    "error_count": 0,
+    "max_steps_count": 0,
+    "total_duration_seconds": 221.905404,
+    "average_duration_seconds": 7.396847,
+    "by_level": {
+      "hard": {
+        "count": 30,
+        "em": 0.5333333333333333,
+        "f1": 0.5988888888888888
+      }
+    }
+  },
+  "agent_full_context": {
+    "benchmark_id": "ae7c89d3264e495f923fec07b7335468",
+    "count": 30,
+    "em": 0.6333333333333333,
+    "f1": 0.7864550264550265,
+    "completed_rate": 1.0,
+    "context_read_rate": 1.0,
+    "answer_format_rate": 1.0,
+    "tool_errors": 0,
+    "error_count": 0,
+    "max_steps_count": 0,
+    "total_duration_seconds": 68.017615,
+    "average_duration_seconds": 2.267254,
+    "by_level": {
+      "hard": {
+        "count": 30,
+        "em": 0.6333333333333333,
+        "f1": 0.7864550264550265
+      }
+    }
+  },
+  "agent_evidence_selector": {
+    "benchmark_id": "84377be427ec4aabbf7370e984d2530a",
+    "count": 30,
+    "em": 0.6333333333333333,
+    "f1": 0.7885714285714286,
+    "completed_rate": 1.0,
+    "context_read_rate": 0.06666666666666667,
+    "evidence_select_rate": 1.0,
+    "answer_format_rate": 1.0,
+    "tool_errors": 1,
+    "error_count": 0,
+    "max_steps_count": 0,
+    "total_duration_seconds": 80.885408,
+    "average_duration_seconds": 2.69618,
+    "by_level": {
+      "hard": {
+        "count": 30,
+        "em": 0.6333333333333333,
+        "f1": 0.7885714285714286
+      }
+    }
+  },
+  "notes": [
+    "Evidence selector preserved EM at 0.6333.",
+    "Evidence selector raised F1 from 0.7865 to 0.7886.",
+    "Evidence selector used selective evidence in 30/30 cases.",
+    "Only 2/30 cases still fell back to reading the full context file."
+  ]
+}
