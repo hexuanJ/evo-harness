@@ -40,12 +40,14 @@ class AgentLoop:
         policy: Policy,
         event_store: JsonlEventStore,
         system_prompt: str | None = None,
+        lifecycle_prefix: str = "run",
     ):
         self.model = model
         self.registry = registry
         self.policy = policy
         self.event_store = event_store
         self.system_prompt = system_prompt or SYSTEM_PROMPT
+        self.lifecycle_prefix = lifecycle_prefix
 
     async def _emit(
         self,
@@ -57,8 +59,13 @@ class AgentLoop:
         event = Event(type=type_, run_id=run_id, data=data, parent_id=parent_id)
         return self.event_store.append(event)
 
-    async def run(self, task: str, skill: Skill | None = None) -> AgentRunResult:
-        run_id = uuid.uuid4().hex
+    async def run(
+        self,
+        task: str,
+        skill: Skill | None = None,
+        run_id: str | None = None,
+    ) -> AgentRunResult:
+        run_id = run_id or uuid.uuid4().hex
         tool_call_records: list[dict[str, Any]] = []
 
         if skill is not None:
@@ -74,7 +81,7 @@ class AgentLoop:
 
         await self._emit(
             run_id,
-            "run.started",
+            f"{self.lifecycle_prefix}.started",
             {
                 "task": task,
                 "workspace": str(self.policy.workspace_root),
@@ -152,7 +159,7 @@ class AgentLoop:
                 final_message = content
                 await self._emit(
                     run_id,
-                    "run.completed",
+                    f"{self.lifecycle_prefix}.completed",
                     {"step": step, "final_message": final_message},
                 )
                 break
@@ -223,7 +230,7 @@ class AgentLoop:
             final_message = "达到最大步数仍未产生最终结果。"
             await self._emit(
                 run_id,
-                "run.stopped.max_steps",
+                f"{self.lifecycle_prefix}.stopped.max_steps",
                 {"max_steps": self.policy.max_steps},
             )
 

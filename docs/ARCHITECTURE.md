@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0
+# EvoHarness Architecture v0.5
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -9,6 +9,7 @@ EvoHarness is a small, auditable agent runtime.
 3. Capability Plane: typed tools and tool registry.
 4. Model Plane: OpenAI-compatible chat/tool-call provider.
 5. Trace Plane: JSONL event stream for every model and tool action.
+6. Graph Plane: explicit business workflow nodes, state, scoped tools, and checkpoints.
 
 ## Current loop
 
@@ -33,9 +34,8 @@ User task
 
 ## Next increments
 
-1. Skill manifests and versioned skill registry.
-2. Graph execution with checkpointing.
-3. Evals and regression gates.
-4. Reflection and failure taxonomy.
-5. Candidate artifact patches with human approval.
-6. Promotion only after regression passes.
+1. Graph resume and conditional routing.
+2. Graph Eval Runner.
+3. Reflection and failure taxonomy.
+4. Candidate artifact patches with human approval.
+5. Promotion only after regression passes.

@@ -1,0 +1,543 @@
+from __future__ import annotations
+
+import json
+import re
+import time
+import uuid
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .events import Event, JsonlEventStore
+from .loop import AgentLoop
+from .model import OpenAICompatibleModel
+from .policy import Policy
+from .tools import ToolRegistry
+
+
+END = "END"
+
+
+class GraphValidationError(ValueError):
+    """Raised when a graph definition or graph state is invalid."""
+
+
+@dataclass(frozen=True)
+class GraphNode:
+    name: str
+    kind: str
+    description: str
+    next_node: str = END
+
+    # Tool nodes execute a policy-checked tool directly.
+    tool_name: str | None = None
+    args_template: dict[str, Any] = field(default_factory=dict)
+    output_map: dict[str, str] = field(default_factory=dict)
+
+    # LLM nodes use a scoped AgentLoop.
+    system_prompt: str | None = None
+    task_template: str | None = None
+    allowed_tools: list[str] = field(default_factory=list)
+    structured_output: bool = False
+    output_schema: dict[str, Any] = field(default_factory=dict)
+
+    allow_output_write: bool = False
+    max_steps: int = 4
+    retries: int = 0
+
+
+@dataclass(frozen=True)
+class GraphDefinition:
+    id: str
+    name: str
+    description: str
+    scenario: str
+    skill_id: str | None
+    input_schema: dict[str, Any]
+    start: str
+    nodes: dict[str, GraphNode]
+    max_node_executions: int = 32
+
+    def validate(self) -> None:
+        if self.start not in self.nodes:
+            raise GraphValidationError(f"start node not found: {self.start}")
+
+        for name, node in self.nodes.items():
+            if node.next_node != END and node.next_node not in self.nodes:
+                raise GraphValidationError(
+                    f"node {name} references unknown next node: {node.next_node}"
+                )
+
+            if node.kind not in {"tool", "llm"}:
+                raise GraphValidationError(f"node {name} has invalid kind: {node.kind}")
+
+            if node.kind == "tool":
+                if not node.tool_name:
+                    raise GraphValidationError(f"tool node {name} missing tool_name")
+                if node.max_steps != 4 or node.retries:
+                    # Keep tool-node semantics intentionally small and deterministic.
+                    raise GraphValidationError(
+                        f"tool node {name} cannot use max_steps/retries"
+                    )
+
+            if node.kind == "llm":
+                if not node.task_template:
+                    raise GraphValidationError(f"llm node {name} missing task_template")
+                if node.structured_output and not node.output_schema:
+                    raise GraphValidationError(
+                        f"structured llm node {name} missing output_schema"
+                    )
+
+
+@dataclass
+class GraphState:
+    inputs: dict[str, Any] = field(default_factory=dict)
+    outputs: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class GraphRunResult:
+    run_id: str
+    graph_id: str
+    status: str
+    final_output: Any
+    state: GraphState
+    executed_nodes: list[str]
+    trace_path: str
+    checkpoint_dir: str
+    error: str | None = None
+
+
+class GraphCheckpointStore:
+    def __init__(self, root: Path):
+        self.root = Path(root)
+
+    def path_for(self, run_id: str) -> Path:
+        return self.root / run_id / "latest.json"
+
+    def save(
+        self,
+        run_id: str,
+        graph_id: str,
+        status: str,
+        active_node: str | None,
+        state: GraphState,
+    ) -> Path:
+        path = self.path_for(run_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "run_id": run_id,
+            "graph_id": graph_id,
+            "status": status,
+            "active_node": active_node,
+            "saved_at": time.time(),
+            "state": state.to_dict(),
+        }
+        path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n",
+            encoding="utf-8",
+        )
+        return path
+
+    def read(self, run_id: str) -> dict[str, Any] | None:
+        path = self.path_for(run_id)
+        if not path.exists():
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+
+
+def validate_against_schema(value: Any, schema: dict[str, Any], node_name: str) -> None:
+    if schema.get("type") not in {None, "object"}:
+        raise GraphValidationError(f"node {node_name} only supports object schemas")
+
+    if not isinstance(value, dict):
+        raise GraphValidationError(f"node {node_name} output must be an object")
+
+    for key in schema.get("required", []):
+        if key not in value:
+            raise GraphValidationError(
+                f"node {node_name} output missing required key: {key}"
+            )
+
+    properties = schema.get("properties", {})
+    for key, property_schema in properties.items():
+        if key not in value:
+            continue
+        expected_type = property_schema.get("type") if isinstance(property_schema, dict) else property_schema
+        actual = value[key]
+        valid = {
+            "string": lambda item: isinstance(item, str),
+            "integer": lambda item: isinstance(item, int)
+            and not isinstance(item, bool),
+            "number": lambda item: isinstance(item, (int, float))
+            and not isinstance(item, bool),
+            "boolean": lambda item: isinstance(item, bool),
+            "array": lambda item: isinstance(item, list),
+            "object": lambda item: isinstance(item, dict),
+        }.get(expected_type)
+        if valid and not valid(actual):
+            raise GraphValidationError(
+                f"node {node_name} output key {key} must be {expected_type}"
+            )
+
+
+def extract_json_object(raw: str) -> dict[str, Any]:
+    """Extract a JSON object from plain text or a fenced code block."""
+
+    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", raw, flags=re.DOTALL)
+    candidates = [fenced.group(1)] if fenced else []
+
+    first = raw.find("{")
+    last = raw.rfind("}")
+    if first >= 0 and last > first:
+        candidates.append(raw[first : last + 1])
+    candidates.append(raw)
+
+    for candidate in candidates:
+        try:
+            value = json.loads(candidate)
+            if isinstance(value, dict):
+                return value
+        except Exception:
+            continue
+
+    raise GraphValidationError("model did not return a valid JSON object")
+
+
+def render_value(value: Any, context: dict[str, Any], node_name: str) -> Any:
+    if not isinstance(value, str):
+        return value
+    try:
+        return value.format_map(context)
+    except (KeyError, IndexError, ValueError) as exc:
+        raise GraphValidationError(
+            f"node {node_name} template references missing state: {value}"
+        ) from exc
+
+
+def render_args(
+    template: dict[str, Any],
+    context: dict[str, Any],
+    node_name: str,
+) -> dict[str, Any]:
+    return {
+        key: render_value(value, context, node_name)
+        for key, value in template.items()
+    }
+
+
+def get_path(value: Any, path: str) -> Any:
+    current = value
+    for part in path.split("."):
+        if not isinstance(current, dict) or part not in current:
+            raise KeyError(path)
+        current = current[part]
+    return current
+
+
+class GraphRunner:
+    """Execute an explicit, auditable business workflow."""
+
+    def __init__(
+        self,
+        model: OpenAICompatibleModel,
+        registry: ToolRegistry,
+        policy: Policy,
+        event_store: JsonlEventStore,
+        checkpoint_store: GraphCheckpointStore,
+    ):
+        self.model = model
+        self.registry = registry
+        self.policy = policy
+        self.event_store = event_store
+        self.checkpoint_store = checkpoint_store
+
+    async def _emit(
+        self,
+        run_id: str,
+        type_: str,
+        data: dict[str, Any],
+        parent_id: str | None = None,
+    ) -> Event:
+        event = Event(type=type_, run_id=run_id, data=data, parent_id=parent_id)
+        return self.event_store.append(event)
+
+    def _context(self, inputs: dict[str, Any], state: GraphState) -> dict[str, Any]:
+        context: dict[str, Any] = dict(inputs)
+        context["input"] = dict(inputs)
+        for node_name, output in state.outputs.items():
+            context[node_name] = output
+        return context
+
+    def _validate_inputs(
+        self,
+        graph: GraphDefinition,
+        inputs: dict[str, Any],
+    ) -> None:
+        schema = graph.input_schema
+        if schema.get("type") not in {None, "object"}:
+            raise GraphValidationError("graph input schema must be an object")
+
+        properties = schema.get("properties", {})
+        unknown = set(inputs) - set(properties)
+        if unknown:
+            raise GraphValidationError(
+                f"unknown graph inputs: {', '.join(sorted(unknown))}"
+            )
+
+        for key in schema.get("required", []):
+            if key not in inputs or inputs[key] in (None, ""):
+                raise GraphValidationError(f"missing required graph input: {key}")
+
+    def _node_policy(self, node: GraphNode) -> Policy:
+        return Policy(
+            workspace_root=self.policy.workspace_root,
+            http_allow_domains=self.policy.http_allow_domains,
+            max_steps=node.max_steps,
+            allow_output_write=node.allow_output_write,
+            allow_general_write=False,
+        )
+
+    async def _run_tool_node(
+        self,
+        run_id: str,
+        graph: GraphDefinition,
+        node: GraphNode,
+        context: dict[str, Any],
+    ) -> dict[str, Any]:
+        assert node.tool_name is not None
+        tool = self.registry.scoped([node.tool_name]).get(node.tool_name)
+        args = render_args(node.args_template, context, node.name)
+
+        await self._emit(
+            run_id,
+            "graph.tool.started",
+            {"node": node.name, "tool": node.tool_name, "args": args},
+        )
+        result = await tool.handler(args, self._node_policy(node))
+        observation = {
+            "ok": result.ok,
+            "data": result.data,
+            "error": result.error,
+        }
+        await self._emit(
+            run_id,
+            "graph.tool.finished",
+            {"node": node.name, "tool": node.tool_name, "observation": observation},
+        )
+
+        if not result.ok:
+            raise RuntimeError(
+                f"node {node.name} tool {node.tool_name} failed: {result.error}"
+            )
+
+        if node.output_map:
+            try:
+                return {
+                    key: get_path({"data": result.data}, path)
+                    for key, path in node.output_map.items()
+                }
+            except KeyError as exc:
+                raise GraphValidationError(
+                    f"node {node.name} output path not found: {exc.args[0]}"
+                ) from exc
+
+        return {"data": result.data}
+
+    async def _run_llm_node(
+        self,
+        run_id: str,
+        node: GraphNode,
+        task: str,
+    ) -> dict[str, Any]:
+        agent = AgentLoop(
+            model=self.model,
+            registry=self.registry.scoped(node.allowed_tools),
+            policy=self._node_policy(node),
+            event_store=self.event_store,
+            system_prompt=node.system_prompt,
+            lifecycle_prefix="graph.agent",
+        )
+
+        await self._emit(
+            run_id,
+            "graph.llm.started",
+            {"node": node.name, "task": task},
+        )
+        result = await agent.run(task, run_id=run_id)
+        raw = result.final_message
+
+        if node.structured_output:
+            value = extract_json_object(raw)
+            validate_against_schema(value, node.output_schema, node.name)
+        else:
+            value = {"text": raw}
+
+        await self._emit(
+            run_id,
+            "graph.llm.finished",
+            {
+                "node": node.name,
+                "raw_answer": raw,
+                "output": value,
+            },
+        )
+        return value
+
+    async def run(
+        self,
+        graph: GraphDefinition,
+        inputs: dict[str, Any],
+    ) -> GraphRunResult:
+        run_id = uuid.uuid4().hex
+        state = GraphState(inputs=dict(inputs))
+        executed: list[str] = []
+        active_node: str | None = graph.start
+        started = time.time()
+
+        try:
+            inputs = dict(inputs)
+            for key, prop in graph.input_schema.get("properties", {}).items():
+                if key not in inputs and "default" in prop:
+                    inputs[key] = prop["default"]
+            state.inputs = inputs
+
+            graph.validate()
+            self._validate_inputs(graph, inputs)
+
+            await self._emit(
+                run_id,
+                "graph.started",
+                {
+                    "graph_id": graph.id,
+                    "name": graph.name,
+                    "scenario": graph.scenario,
+                    "skill_id": graph.skill_id,
+                    "inputs": inputs,
+                    "workspace": str(self.policy.workspace_root),
+                },
+            )
+            self.checkpoint_store.save(
+                run_id, graph.id, "running", active_node, state
+            )
+
+            while active_node and active_node != END:
+                if len(executed) >= graph.max_node_executions:
+                    raise GraphValidationError(
+                        f"graph exceeded {graph.max_node_executions} node executions"
+                    )
+
+                node = graph.nodes[active_node]
+                executed.append(node.name)
+                context = self._context(state.inputs, state)
+
+                await self._emit(
+                    run_id,
+                    "graph.node.started",
+                    {
+                        "node": node.name,
+                        "kind": node.kind,
+                        "attempt": 1,
+                        "next_node": node.next_node,
+                    },
+                )
+
+                attempts = 1 if node.kind == "tool" else node.retries + 1
+                last_error: Exception | None = None
+                output: dict[str, Any] | None = None
+
+                for attempt in range(1, attempts + 1):
+                    if attempt > 1:
+                        await self._emit(
+                            run_id,
+                            "graph.node.retry",
+                            {"node": node.name, "attempt": attempt},
+                        )
+                    try:
+                        if node.kind == "tool":
+                            output = await self._run_tool_node(
+                                run_id, graph, node, context
+                            )
+                        else:
+                            assert node.task_template is not None
+                            task = render_value(
+                                node.task_template, context, node.name
+                            )
+                            output = await self._run_llm_node(run_id, node, task)
+                        break
+                    except Exception as exc:
+                        last_error = exc
+
+                if output is None:
+                    raise RuntimeError(
+                        f"node {node.name} failed after {attempts} attempt(s): {last_error}"
+                    )
+
+                if node.structured_output:
+                    validate_against_schema(output, node.output_schema, node.name)
+
+                state.outputs[node.name] = output
+                self.checkpoint_store.save(
+                    run_id, graph.id, "running", node.next_node, state
+                )
+                await self._emit(
+                    run_id,
+                    "graph.node.completed",
+                    {
+                        "node": node.name,
+                        "output": output,
+                        "checkpoint": str(
+                            self.checkpoint_store.path_for(run_id)
+                        ),
+                    },
+                )
+                active_node = node.next_node
+
+            final_output = state.outputs.get(executed[-1]) if executed else None
+            self.checkpoint_store.save(run_id, graph.id, "completed", END, state)
+            await self._emit(
+                run_id,
+                "graph.completed",
+                {
+                    "duration_seconds": round(time.time() - started, 6),
+                    "executed_nodes": executed,
+                    "final_output": final_output,
+                },
+            )
+            return GraphRunResult(
+                run_id=run_id,
+                graph_id=graph.id,
+                status="completed",
+                final_output=final_output,
+                state=state,
+                executed_nodes=executed,
+                trace_path=str(self.event_store.root / f"{run_id}.jsonl"),
+                checkpoint_dir=str(self.checkpoint_store.root / run_id),
+            )
+
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            self.checkpoint_store.save(run_id, graph.id, "failed", active_node, state)
+            await self._emit(
+                run_id,
+                "graph.failed",
+                {
+                    "active_node": active_node,
+                    "error": error,
+                    "executed_nodes": executed,
+                },
+            )
+            return GraphRunResult(
+                run_id=run_id,
+                graph_id=graph.id,
+                status="failed",
+                final_output=None,
+                state=state,
+                executed_nodes=executed,
+                trace_path=str(self.event_store.root / f"{run_id}.jsonl"),
+                checkpoint_dir=str(self.checkpoint_store.root / run_id),
+                error=error,
+            )

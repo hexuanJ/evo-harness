@@ -16,6 +16,8 @@ from .benchmarks import (
 )
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
+from .graph import GraphCheckpointStore, GraphRunner
+from .graphs import get_builtin_graph, list_builtin_graphs
 from .loop import AgentLoop
 from .model import OpenAICompatibleModel
 from .policy import default_policy
@@ -29,6 +31,21 @@ def build_agent(workspace: Path) -> AgentLoop:
     event_store = JsonlEventStore(Path(".evo/runs"))
     model = OpenAICompatibleModel()
     return AgentLoop(model=model, registry=registry, policy=policy, event_store=event_store)
+
+
+def build_graph_runner(workspace: Path) -> GraphRunner:
+    policy = default_policy(workspace)
+    registry = default_registry()
+    event_store = JsonlEventStore(Path(".evo/runs"))
+    checkpoint_store = GraphCheckpointStore(Path(".evo/checkpoints"))
+    model = OpenAICompatibleModel()
+    return GraphRunner(
+        model=model,
+        registry=registry,
+        policy=policy,
+        event_store=event_store,
+        checkpoint_store=checkpoint_store,
+    )
 
 
 def parse_skill_inputs(raw_inputs: list[str] | None) -> dict[str, Any]:
@@ -229,6 +246,42 @@ async def async_benchmark_hotpotqa(
     print_benchmark_report(report.to_dict(), path)
 
 
+def print_graph_result(result) -> None:
+    print("\n=== Graph Run ===")
+    print(f"Graph: {result.graph_id}")
+    print(f"Status: {result.status}")
+    print(f"Run ID: {result.run_id}")
+    print(f"Nodes: {' -> '.join(result.executed_nodes)}")
+    print(f"Trace: {result.trace_path}")
+    print(f"Checkpoint: {result.checkpoint_dir}/latest.json")
+
+    if result.error:
+        print(f"Error: {result.error}")
+
+    print("\n=== Final Output ===")
+    if isinstance(result.final_output, dict):
+        text = result.final_output.get("text")
+        if text:
+            print(text)
+        else:
+            print(json.dumps(result.final_output, ensure_ascii=False, indent=2))
+    else:
+        print(json.dumps(result.final_output, ensure_ascii=False, indent=2, default=str))
+
+
+async def async_graph_run(
+    graph_id: str,
+    inputs: dict[str, Any],
+    workspace: Path,
+) -> None:
+    graph = get_builtin_graph(graph_id)
+    runner = build_graph_runner(workspace)
+    result = await runner.run(graph, inputs)
+    print_graph_result(result)
+    if result.status != "completed":
+        raise ValueError(result.error or "graph run failed")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="evo-harness")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -393,6 +446,27 @@ def main() -> None:
         help="Benchmark reports directory",
     )
 
+    graph_parser = sub.add_parser("graph", help="Run explicit business graphs")
+    graph_sub = graph_parser.add_subparsers(dest="graph_command", required=True)
+
+    graph_list_parser = graph_sub.add_parser("list", help="List built-in graphs")
+    graph_show_parser = graph_sub.add_parser("show", help="Show one built-in graph")
+    graph_show_parser.add_argument("graph_id", help="Graph id")
+
+    graph_run_parser = graph_sub.add_parser("run", help="Run a built-in graph")
+    graph_run_parser.add_argument("--graph", required=True, help="Graph id")
+    graph_run_parser.add_argument(
+        "--input",
+        action="append",
+        default=[],
+        help="Graph input as key=value; repeatable",
+    )
+    graph_run_parser.add_argument(
+        "--workspace",
+        default="./workspace",
+        help="Workspace directory, defaults to ./workspace",
+    )
+
     args = parser.parse_args()
 
     if args.command == "run":
@@ -505,3 +579,58 @@ def main() -> None:
                 baseline_found[0], treatment_found[0]
             )
             print(json.dumps(comparison, ensure_ascii=False, indent=2))
+
+    if args.command == "graph":
+        if args.graph_command == "list":
+            for graph_id in list_builtin_graphs():
+                graph = get_builtin_graph(graph_id)
+                print(f"{graph_id:<36} {graph.scenario:<12} {graph.name}")
+
+        if args.graph_command == "show":
+            graph = get_builtin_graph(args.graph_id)
+            print(
+                json.dumps(
+                    {
+                        "id": graph.id,
+                        "name": graph.name,
+                        "description": graph.description,
+                        "scenario": graph.scenario,
+                        "skill_id": graph.skill_id,
+                        "input_schema": graph.input_schema,
+                        "start": graph.start,
+                        "nodes": {
+                            name: {
+                                "kind": node.kind,
+                                "description": node.description,
+                                "next_node": node.next_node,
+                                "allowed_tools": node.allowed_tools,
+                                "tool_name": node.tool_name,
+                                "structured_output": node.structured_output,
+                                "allow_output_write": node.allow_output_write,
+                                "max_steps": node.max_steps,
+                                "retries": node.retries,
+                            }
+                            for name, node in graph.nodes.items()
+                        },
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+
+        if args.graph_command == "run":
+            try:
+                inputs = parse_skill_inputs(args.input)
+            except ValueError as exc:
+                parser.error(str(exc))
+
+            try:
+                asyncio.run(
+                    async_graph_run(
+                        graph_id=args.graph,
+                        inputs=inputs,
+                        workspace=Path(args.workspace).resolve(),
+                    )
+                )
+            except (FileNotFoundError, KeyError, ValueError) as exc:
+                parser.error(str(exc))

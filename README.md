@@ -167,3 +167,25 @@ v0.4，30 样本，`deepseek-flash`，温度 0：
 加入 `select_evidence` 工具后，EM 保持 0.6333，F1 提升到 0.7886，且 30/30 样本都先执行证据筛选。
 
 详见 `docs/BENCHMARKS.md`。
+
+## Graphs
+
+v0.5 支持显式业务工作流：
+
+```bash
+evo-harness graph list
+evo-harness graph show edu.explain-concept.graph
+evo-harness graph run \
+  --graph edu.explain-concept.graph \
+  --input 'concept=光合作用' \
+  --input 'audience=初中生'
+```
+
+当前教育 graph：
+
+```text
+read_material -> concept_planner -> education_writer
+```
+
+每个节点都有 scoped tools、node policy、structured output、trace 和 checkpoint。  
+详见 `docs/GRAPHS.md`。

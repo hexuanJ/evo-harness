@@ -40,6 +40,18 @@ class ToolRegistry:
             raise KeyError(f"Tool not found: {name}")
         return self.tools[name]
 
+    def scoped(self, allowed_tools: list[str]) -> "ToolRegistry":
+        """Create a registry containing only explicitly allowed tools."""
+
+        unknown = [name for name in allowed_tools if name not in self.tools]
+        if unknown:
+            raise ValueError(f"unknown tools in scoped registry: {', '.join(unknown)}")
+
+        scoped_registry = ToolRegistry()
+        for name in allowed_tools:
+            scoped_registry.register(self.tools[name])
+        return scoped_registry
+
     def openai_schemas(self) -> list[dict[str, Any]]:
         return [
             {

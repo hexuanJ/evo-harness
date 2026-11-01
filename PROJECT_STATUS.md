@@ -105,3 +105,29 @@ python3 scripts/check_env.py
   - evidence selection succeeded on 30/30 cases;
   - only 2/30 cases still read the full context file.
 - Tests increased from 17 to 18.
+
+## v0.5 Graph Runner
+
+- Added explicit Graph Runner for business workflows.
+- Added `GraphDefinition`, `GraphNode`, `GraphState`, and `GraphRunResult`.
+- Added tool nodes and LLM nodes.
+- Added per-node scoped ToolRegistry.
+- Added per-node Policy, including output-write gating.
+- Added structured output extraction and schema validation for LLM nodes.
+- Added GraphCheckpointStore and per-node checkpoint persistence.
+- Added graph-scoped JSONL events:
+  - `graph.started`;
+  - `graph.node.started`;
+  - `graph.tool.started/finished`;
+  - `graph.llm.started/finished`;
+  - `graph.node.completed`;
+  - `graph.completed`.
+- Added nested AgentLoop lifecycle events using `graph.agent.*`.
+- Added built-in education graph:
+  - `read_material -> concept_planner -> education_writer`.
+- Added CLI:
+  - `evo-harness graph list`;
+  - `evo-harness graph show`;
+  - `evo-harness graph run`.
+- Real education graph run passed with material reading, JSON planning, and Markdown writing.
+- Tests increased from 18 to 22.
