@@ -20,6 +20,7 @@ from .benchmarks import (
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
 from .graph import GraphCheckpointStore, GraphRunner
+from .graph_diagnostics import diagnose_graph_run, render_graph_diagnosis
 from .graph_eval import (
     GraphEvalRunner,
     find_graph_eval_report,
@@ -318,6 +319,52 @@ async def async_graph_run(
         raise ValueError(result.error or "graph run failed")
 
 
+async def async_graph_resume(
+    run_id: str,
+    workspace: Path,
+) -> None:
+    runner = build_graph_runner(workspace)
+    checkpoint = runner.checkpoint_store.read(run_id)
+    if checkpoint is None:
+        raise FileNotFoundError(f"graph checkpoint not found: {run_id}")
+
+    graph = get_builtin_graph(str(checkpoint.get("graph_id")))
+    result = await runner.resume(graph, run_id)
+    print_graph_result(result)
+    if result.status != "completed":
+        raise ValueError(result.error or "graph resume failed")
+
+
+def graph_doctor(
+    run_id: str,
+    workspace: Path,
+    save: bool,
+) -> None:
+    runner = build_graph_runner(workspace)
+    diagnosis = diagnose_graph_run(
+        run_id,
+        runner.checkpoint_store,
+        runner.event_store,
+    )
+    if save:
+        root = Path(".evo/graph_diagnostics")
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / f"{run_id}.json"
+        path.write_text(
+            json.dumps(diagnosis.to_dict(), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        path.with_suffix(".md").write_text(
+            render_graph_diagnosis(diagnosis),
+            encoding="utf-8",
+        )
+
+    print(json.dumps(diagnosis.to_dict(), ensure_ascii=False, indent=2))
+    print(f"\n{render_graph_diagnosis(diagnosis)}")
+    if save:
+        print(f"Saved diagnosis: .evo/graph_diagnostics/{run_id}.json")
+
+
 def print_graph_eval_reports(reports) -> None:
     if not reports:
         print("No graph eval cases found.")
@@ -594,6 +641,31 @@ def main() -> None:
         help="Workspace directory, defaults to ./workspace",
     )
 
+    graph_resume_parser = graph_sub.add_parser(
+        "resume", help="Resume a failed graph from its checkpoint"
+    )
+    graph_resume_parser.add_argument("--run-id", required=True, help="Graph run ID")
+    graph_resume_parser.add_argument(
+        "--workspace",
+        default="./workspace",
+        help="Workspace directory, defaults to ./workspace",
+    )
+
+    graph_doctor_parser = graph_sub.add_parser(
+        "doctor", help="Diagnose a graph run and classify its failure"
+    )
+    graph_doctor_parser.add_argument("--run-id", required=True, help="Graph run ID")
+    graph_doctor_parser.add_argument(
+        "--workspace",
+        default="./workspace",
+        help="Workspace directory, defaults to ./workspace",
+    )
+    graph_doctor_parser.add_argument(
+        "--save",
+        action="store_true",
+        help="Save JSON and Markdown diagnosis under .evo/graph_diagnostics",
+    )
+
     graph_eval_parser = graph_sub.add_parser("eval", help="Run graph eval cases")
     graph_eval_sub = graph_eval_parser.add_subparsers(
         dest="graph_eval_command", required=True
@@ -831,6 +903,27 @@ def main() -> None:
                         inputs=inputs,
                         workspace=Path(args.workspace).resolve(),
                     )
+                )
+            except (FileNotFoundError, KeyError, ValueError) as exc:
+                parser.error(str(exc))
+
+        if args.graph_command == "resume":
+            try:
+                asyncio.run(
+                    async_graph_resume(
+                        run_id=args.run_id,
+                        workspace=Path(args.workspace).resolve(),
+                    )
+                )
+            except (FileNotFoundError, KeyError, ValueError) as exc:
+                parser.error(str(exc))
+
+        if args.graph_command == "doctor":
+            try:
+                graph_doctor(
+                    run_id=args.run_id,
+                    workspace=Path(args.workspace).resolve(),
+                    save=args.save,
                 )
             except (FileNotFoundError, KeyError, ValueError) as exc:
                 parser.error(str(exc))

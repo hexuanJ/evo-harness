@@ -1,4 +1,4 @@
-# EvoHarness Graph Runner v0.6
+# EvoHarness Graph Runner v0.7
 
 ## 1. 为什么从 AgentLoop 升级到 Graph
 
@@ -151,6 +151,73 @@ inputs；
 
 这为后续 resume、failure replay、partial rerun 打基础。
 
+从 v0.7 开始，checkpoint 还保存：
+
+```text
+executed_nodes
+```
+
+因此可以从失败节点继续执行，而不是重复已完成节点。
+
+## Resume 与 Doctor
+
+### Resume
+
+失败 graph 现在可以恢复：
+
+```bash
+evo-harness graph resume \
+  --run-id <graph_run_id>
+```
+
+规则：
+
+```text
+1. 只能 resume status=failed 的 checkpoint；
+2. 从 active_node 继续；
+3. 已完成节点不会重复执行；
+4. resume 会写入 graph.resumed 事件；
+5. 后续 trace 仍然追加到同一个 run_id。
+```
+
+### Doctor
+
+失败后先诊断：
+
+```bash
+evo-harness graph doctor \
+  --run-id <graph_run_id> \
+  --save
+```
+
+当前失败分类：
+
+| failure_type | 含义 |
+|---|---|
+| `material_not_found` | 指定材料不存在 |
+| `llm_invalid_json` | 结构化节点没有返回合法 JSON |
+| `llm_schema_missing_field` | JSON 缺少必要字段 |
+| `llm_schema_type` | JSON 字段类型错误 |
+| `policy_violation` | 路径越权或违反写入边界 |
+| `missing_template_state` | 模板引用了不存在的上游状态 |
+| `tool_execution` | 工具执行失败 |
+| `model_request` | 模型请求失败 |
+| `max_steps` | Agent 节点达到最大步数 |
+| `graph_loop_limit` | Graph 执行节点数超限 |
+| `input_validation` | 用户输入不合法 |
+| `unknown` | 尚未归类的新失败 |
+
+Doctor 会给出：
+
+```text
+失败节点；
+已完成节点；
+是否可 resume；
+推荐修复动作；
+checkpoint 路径；
+trace 路径。
+```
+
 ## Graph Eval
 
 Graph 不能只看是否跑完，必须通过业务验收。
@@ -301,7 +368,7 @@ cat .evo/checkpoints/<run_id>/latest.json
 
 ## 6. 当前边界
 
-v0.6 已经完成：
+v0.7 已经完成：
 
 ```text
 显式 Node 执行；
@@ -312,13 +379,14 @@ Structured Output 校验；
 Checkpoint；
 Graph trace；
 教育讲解和练习题业务接入；
-Graph Eval 门禁。
+Graph Eval 门禁；
+Checkpoint Resume；
+Failure Taxonomy 和 Doctor。
 ```
 
-v0.6 还没有做：
+v0.7 还没有做：
 
 ```text
-从 checkpoint resume；
 条件分支；
 并行节点；
 节点级模型路由；

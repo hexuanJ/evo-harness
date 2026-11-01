@@ -160,3 +160,25 @@ python3 scripts/check_env.py
   - 23 direct-wrong cases became correct;
   - only 1 direct-correct case regressed.
 - Tests increased from 26 to 28.
+
+## v0.7 Graph Resume and Failure Taxonomy
+
+- Refactored GraphRunner into shared execution core for run and resume.
+- Checkpoints now persist completed node order.
+- Failed checkpoints exclude the failed node from completed nodes.
+- Added `GraphRunner.resume`.
+- Added `graph.resumed` trace event.
+- Added `GraphRunner.failure_type` classification.
+- Added graph diagnostics module and CLI:
+  - `evo-harness graph doctor --run-id <run_id> --save`.
+- Added failure taxonomy for material, JSON, schema, policy, template, tool, model,
+  max-step, graph-loop, and input failures.
+- Real resume drill passed:
+  - graph failed on missing material;
+  - doctor classified `material_not_found`;
+  - material was added;
+  - graph resumed from `read_material` and completed.
+- Education graph regression:
+  - explanation graph 3/3 passed;
+  - quiz graph 2/2 passed.
+- Tests increased from 28 to 30.

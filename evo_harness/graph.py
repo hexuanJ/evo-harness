@@ -109,6 +109,8 @@ class GraphRunResult:
     trace_path: str
     checkpoint_dir: str
     error: str | None = None
+    failure_type: str | None = None
+    resumed: bool = False
 
 
 class GraphCheckpointStore:
@@ -125,6 +127,7 @@ class GraphCheckpointStore:
         status: str,
         active_node: str | None,
         state: GraphState,
+        executed_nodes: list[str] | None = None,
     ) -> Path:
         path = self.path_for(run_id)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -135,6 +138,9 @@ class GraphCheckpointStore:
             "active_node": active_node,
             "saved_at": time.time(),
             "state": state.to_dict(),
+            "executed_nodes": executed_nodes
+            if executed_nodes is not None
+            else list(state.outputs),
         }
         path.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n",
@@ -254,6 +260,32 @@ class GraphRunner:
         self.policy = policy
         self.event_store = event_store
         self.checkpoint_store = checkpoint_store
+
+    def _failure_type(self, error: str | None) -> str | None:
+        if not error:
+            return None
+        lowered = error.lower()
+        if "model did not return a valid json object" in lowered:
+            return "llm_invalid_json"
+        if "output missing required key" in lowered:
+            return "llm_schema_missing_field"
+        if "must be string" in lowered or "must be array" in lowered:
+            return "llm_schema_type"
+        if "文件不存在" in error:
+            return "material_not_found"
+        if "路径越界" in error or "只允许写 output 目录" in error:
+            return "policy_violation"
+        if "template references missing state" in lowered:
+            return "missing_template_state"
+        if "graph exceeded" in lowered:
+            return "graph_loop_limit"
+        if "unknown graph inputs" in lowered or "missing required graph input" in lowered:
+            return "input_validation"
+        if "tool" in lowered and "failed" in lowered:
+            return "tool_execution"
+        if "modelrequest" in lowered or "模型请求失败" in error:
+            return "model_request"
+        return "unknown"
 
     async def _emit(
         self,
@@ -421,106 +453,38 @@ class GraphRunner:
                 },
             )
             self.checkpoint_store.save(
-                run_id, graph.id, "running", active_node, state
-            )
-
-            while active_node and active_node != END:
-                if len(executed) >= graph.max_node_executions:
-                    raise GraphValidationError(
-                        f"graph exceeded {graph.max_node_executions} node executions"
-                    )
-
-                node = graph.nodes[active_node]
-                executed.append(node.name)
-                context = self._context(state.inputs, state)
-
-                await self._emit(
-                    run_id,
-                    "graph.node.started",
-                    {
-                        "node": node.name,
-                        "kind": node.kind,
-                        "attempt": 1,
-                        "next_node": node.next_node,
-                    },
-                )
-
-                attempts = 1 if node.kind == "tool" else node.retries + 1
-                last_error: Exception | None = None
-                output: dict[str, Any] | None = None
-
-                for attempt in range(1, attempts + 1):
-                    if attempt > 1:
-                        await self._emit(
-                            run_id,
-                            "graph.node.retry",
-                            {"node": node.name, "attempt": attempt},
-                        )
-                    try:
-                        if node.kind == "tool":
-                            output = await self._run_tool_node(
-                                run_id, graph, node, context
-                            )
-                        else:
-                            assert node.task_template is not None
-                            task = render_value(
-                                node.task_template, context, node.name
-                            )
-                            output = await self._run_llm_node(run_id, node, task)
-                        break
-                    except Exception as exc:
-                        last_error = exc
-
-                if output is None:
-                    raise RuntimeError(
-                        f"node {node.name} failed after {attempts} attempt(s): {last_error}"
-                    )
-
-                if node.structured_output:
-                    validate_against_schema(output, node.output_schema, node.name)
-
-                state.outputs[node.name] = output
-                self.checkpoint_store.save(
-                    run_id, graph.id, "running", node.next_node, state
-                )
-                await self._emit(
-                    run_id,
-                    "graph.node.completed",
-                    {
-                        "node": node.name,
-                        "output": output,
-                        "checkpoint": str(
-                            self.checkpoint_store.path_for(run_id)
-                        ),
-                    },
-                )
-                active_node = node.next_node
-
-            final_output = state.outputs.get(executed[-1]) if executed else None
-            self.checkpoint_store.save(run_id, graph.id, "completed", END, state)
-            await self._emit(
                 run_id,
-                "graph.completed",
-                {
-                    "duration_seconds": round(time.time() - started, 6),
-                    "executed_nodes": executed,
-                    "final_output": final_output,
-                },
+                graph.id,
+                "running",
+                active_node,
+                state,
+                executed,
             )
-            return GraphRunResult(
+
+            return await self._execute(
+                graph=graph,
                 run_id=run_id,
-                graph_id=graph.id,
-                status="completed",
-                final_output=final_output,
                 state=state,
-                executed_nodes=executed,
-                trace_path=str(self.event_store.root / f"{run_id}.jsonl"),
-                checkpoint_dir=str(self.checkpoint_store.root / run_id),
+                executed=executed,
+                active_node=active_node,
+                started=started,
+                resumed=False,
             )
 
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
-            self.checkpoint_store.save(run_id, graph.id, "failed", active_node, state)
+            failure_type = self._failure_type(error)
+            checkpoint_executed = [
+                node for node in executed if active_node != END and node != active_node
+            ] if active_node != END else executed
+            self.checkpoint_store.save(
+                run_id,
+                graph.id,
+                "failed",
+                active_node,
+                state,
+                checkpoint_executed,
+            )
             await self._emit(
                 run_id,
                 "graph.failed",
@@ -528,6 +492,7 @@ class GraphRunner:
                     "active_node": active_node,
                     "error": error,
                     "executed_nodes": executed,
+                    "failure_type": failure_type,
                 },
             )
             return GraphRunResult(
@@ -540,4 +505,227 @@ class GraphRunner:
                 trace_path=str(self.event_store.root / f"{run_id}.jsonl"),
                 checkpoint_dir=str(self.checkpoint_store.root / run_id),
                 error=error,
+                failure_type=failure_type,
             )
+
+    async def _execute(
+        self,
+        graph: GraphDefinition,
+        run_id: str,
+        state: GraphState,
+        executed: list[str],
+        active_node: str | None,
+        started: float,
+        resumed: bool,
+    ) -> GraphRunResult:
+        while active_node and active_node != END:
+            if len(executed) >= graph.max_node_executions:
+                raise GraphValidationError(
+                    f"graph exceeded {graph.max_node_executions} node executions"
+                )
+
+            node = graph.nodes[active_node]
+            executed.append(node.name)
+            context = self._context(state.inputs, state)
+
+            await self._emit(
+                run_id,
+                "graph.node.started",
+                {
+                    "node": node.name,
+                    "kind": node.kind,
+                    "attempt": 1,
+                    "next_node": node.next_node,
+                    "resumed": resumed,
+                },
+            )
+
+            attempts = 1 if node.kind == "tool" else node.retries + 1
+            last_error: Exception | None = None
+            output: dict[str, Any] | None = None
+
+            for attempt in range(1, attempts + 1):
+                if attempt > 1:
+                    await self._emit(
+                        run_id,
+                        "graph.node.retry",
+                        {"node": node.name, "attempt": attempt},
+                    )
+                try:
+                    if node.kind == "tool":
+                        output = await self._run_tool_node(
+                            run_id, graph, node, context
+                        )
+                    else:
+                        assert node.task_template is not None
+                        task = render_value(
+                            node.task_template, context, node.name
+                        )
+                        output = await self._run_llm_node(run_id, node, task)
+                    break
+                except Exception as exc:
+                    last_error = exc
+
+            if output is None:
+                error = (
+                    f"RuntimeError: node {node.name} failed after "
+                    f"{attempts} attempt(s): {last_error}"
+                )
+                failure_type = self._failure_type(error)
+                checkpoint_executed = executed[:-1] if executed else []
+                self.checkpoint_store.save(
+                    run_id,
+                    graph.id,
+                    "failed",
+                    node.name,
+                    state,
+                    checkpoint_executed,
+                )
+                await self._emit(
+                    run_id,
+                    "graph.failed",
+                    {
+                        "active_node": node.name,
+                        "error": error,
+                        "executed_nodes": executed,
+                        "failure_type": failure_type,
+                    },
+                )
+                return GraphRunResult(
+                    run_id=run_id,
+                    graph_id=graph.id,
+                    status="failed",
+                    final_output=None,
+                    state=state,
+                    executed_nodes=executed,
+                    trace_path=str(self.event_store.root / f"{run_id}.jsonl"),
+                    checkpoint_dir=str(self.checkpoint_store.root / run_id),
+                    error=error,
+                    failure_type=failure_type,
+                    resumed=resumed,
+                )
+
+            if node.structured_output:
+                validate_against_schema(output, node.output_schema, node.name)
+
+            state.outputs[node.name] = output
+            self.checkpoint_store.save(
+                run_id,
+                graph.id,
+                "running",
+                node.next_node,
+                state,
+                executed,
+            )
+            await self._emit(
+                run_id,
+                "graph.node.completed",
+                {
+                    "node": node.name,
+                    "output": output,
+                    "checkpoint": str(
+                        self.checkpoint_store.path_for(run_id)
+                    ),
+                },
+            )
+            active_node = node.next_node
+
+        final_output = state.outputs.get(executed[-1]) if executed else None
+        self.checkpoint_store.save(
+            run_id,
+            graph.id,
+            "completed",
+            END,
+            state,
+            executed,
+        )
+        await self._emit(
+            run_id,
+            "graph.completed",
+            {
+                "duration_seconds": round(time.time() - started, 6),
+                "executed_nodes": executed,
+                "final_output": final_output,
+                "resumed": resumed,
+            },
+        )
+        return GraphRunResult(
+            run_id=run_id,
+            graph_id=graph.id,
+            status="completed",
+            final_output=final_output,
+            state=state,
+            executed_nodes=executed,
+            trace_path=str(self.event_store.root / f"{run_id}.jsonl"),
+            checkpoint_dir=str(self.checkpoint_store.root / run_id),
+            resumed=resumed,
+        )
+
+    async def resume(
+        self,
+        graph: GraphDefinition,
+        run_id: str,
+    ) -> GraphRunResult:
+        checkpoint = self.checkpoint_store.read(run_id)
+        if checkpoint is None:
+            raise GraphValidationError(f"checkpoint not found: {run_id}")
+        if checkpoint.get("graph_id") != graph.id:
+            raise GraphValidationError(
+                f"checkpoint {run_id} belongs to graph "
+                f"{checkpoint.get('graph_id')}, not {graph.id}"
+            )
+
+        graph.validate()
+        raw_state = checkpoint.get("state", {})
+        state = GraphState(
+            inputs=dict(raw_state.get("inputs", {})),
+            outputs=dict(raw_state.get("outputs", {})),
+        )
+        executed = list(checkpoint.get("executed_nodes", state.outputs))
+        active_node = checkpoint.get("active_node")
+        status = checkpoint.get("status")
+
+        if status == "completed":
+            return GraphRunResult(
+                run_id=run_id,
+                graph_id=graph.id,
+                status="completed",
+                final_output=state.outputs.get(executed[-1]) if executed else None,
+                state=state,
+                executed_nodes=executed,
+                trace_path=str(self.event_store.root / f"{run_id}.jsonl"),
+                checkpoint_dir=str(self.checkpoint_store.root / run_id),
+            )
+        if status != "failed" or not active_node or active_node == END:
+            raise GraphValidationError(
+                f"checkpoint {run_id} is not resumable: status={status}, "
+                f"active_node={active_node}"
+            )
+
+        await self._emit(
+            run_id,
+            "graph.resumed",
+            {
+                "graph_id": graph.id,
+                "active_node": active_node,
+                "completed_nodes": executed,
+                "workspace": str(self.policy.workspace_root),
+            },
+        )
+        self.checkpoint_store.save(
+            run_id,
+            graph.id,
+            "running",
+            active_node,
+            state,
+            executed,
+        )
+        return await self._execute(
+            graph=graph,
+            run_id=run_id,
+            state=state,
+            executed=executed,
+            active_node=active_node,
+            started=time.time(),
+            resumed=True,
+        )

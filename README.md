@@ -209,4 +209,11 @@ evo-harness graph eval run --graph edu.explain-concept.graph
 evo-harness graph eval run --graph edu.generate-quiz.graph
 ```
 
+失败 graph 可以诊断和恢复：
+
+```bash
+evo-harness graph doctor --run-id <run_id> --save
+evo-harness graph resume --run-id <run_id>
+```
+
 详见 `docs/GRAPHS.md`。

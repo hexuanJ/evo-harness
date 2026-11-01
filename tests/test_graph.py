@@ -38,6 +38,28 @@ class FakeModel:
         return {"role": "assistant", "content": content}
 
 
+class FlakyJsonModel:
+    def __init__(self):
+        self.calls = 0
+
+    async def chat(self, messages, tools=None, temperature=0.2):
+        self.calls += 1
+        if self.calls == 1:
+            return {"role": "assistant", "content": "not json"}
+        if self.calls == 2:
+            return {
+                "role": "assistant",
+                "content": json.dumps(
+                    {
+                        "definition": "定义",
+                        "key_points": ["a", "b", "c"],
+                    },
+                    ensure_ascii=False,
+                ),
+            }
+        return {"role": "assistant", "content": "## 核心定义\n完成"}
+
+
 def build_graph() -> GraphDefinition:
     reader = GraphNode(
         name="read_material",
@@ -145,3 +167,33 @@ def test_graph_checkpoint_store_roundtrip(tmp_path: Path):
     path = store.save("run-1", "graph-1", "running", "node", state)
     assert path.exists()
     assert store.read("run-1")["state"]["outputs"]["node"]["text"] == "ok"
+
+
+def test_graph_failure_is_resumable_from_failed_node(tmp_path: Path):
+    material = tmp_path / "material.md"
+    material.write_text("photosynthesis material", encoding="utf-8")
+    graph = build_graph()
+    runner = GraphRunner(
+        model=FlakyJsonModel(),
+        registry=default_registry(),
+        policy=default_policy(tmp_path),
+        event_store=JsonlEventStore(tmp_path / "runs"),
+        checkpoint_store=GraphCheckpointStore(tmp_path / "checkpoints"),
+    )
+
+    failed = asyncio.run(runner.run(graph, {"material_path": "material.md"}))
+    assert failed.status == "failed"
+    assert failed.failure_type == "llm_invalid_json"
+    assert failed.executed_nodes == ["read_material", "plan"]
+
+    checkpoint = runner.checkpoint_store.read(failed.run_id)
+    assert checkpoint["status"] == "failed"
+    assert checkpoint["active_node"] == "plan"
+    assert checkpoint["executed_nodes"] == ["read_material"]
+    assert "plan" not in checkpoint["state"]["outputs"]
+
+    resumed = asyncio.run(runner.resume(graph, failed.run_id))
+    assert resumed.status == "completed"
+    assert resumed.resumed is True
+    assert resumed.executed_nodes == ["read_material", "plan", "write"]
+    assert resumed.final_output == {"text": "## 核心定义\n完成"}
