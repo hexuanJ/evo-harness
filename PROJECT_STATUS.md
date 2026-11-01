@@ -147,3 +147,16 @@ python3 scripts/check_env.py
   - explanation graph: 3/3 passed;
   - quiz graph: 2/2 passed.
 - Tests increased from 22 to 26.
+
+## v0.6 SQuAD Benchmark
+
+- Added SQuAD validation benchmark runner.
+- Added deterministic hash-based sampling for broader article coverage.
+- Added isolated evidence workspace and direct/no-evidence baseline.
+- Added 50-sample baseline:
+  - direct EM/F1: 0.2200 / 0.3246;
+  - EvoHarness EM/F1: 0.6600 / 0.8504;
+  - valid format: 0.9600 vs 1.0000;
+  - 23 direct-wrong cases became correct;
+  - only 1 direct-correct case regressed.
+- Tests increased from 26 to 28.

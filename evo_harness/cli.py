@@ -8,8 +8,11 @@ from typing import Any
 
 from .benchmarks import (
     HotpotQABenchmark,
+    SQuADBenchmark,
     build_hotpot_agent,
     build_hotpot_direct_agent,
+    build_squad_agent,
+    build_squad_direct_agent,
     compare_benchmark_reports,
     load_benchmark_report,
     render_benchmark_markdown,
@@ -251,6 +254,34 @@ async def async_benchmark_hotpotqa(
     print_benchmark_report(report.to_dict(), path)
 
 
+async def async_benchmark_squad(
+    dataset_path: Path,
+    benchmark_root: Path,
+    mode: str,
+    limit: int | None,
+    offset: int,
+    order: str,
+    max_steps: int,
+    reports_dir: Path,
+) -> None:
+    benchmark = SQuADBenchmark(
+        agent_builder=lambda workspace: build_squad_agent(workspace, max_steps),
+        direct_agent_builder=build_squad_direct_agent(max_steps),
+        reports_dir=reports_dir,
+        max_steps=max_steps,
+    )
+    report = await benchmark.run(
+        dataset_path=dataset_path,
+        benchmark_root=benchmark_root,
+        mode=mode,
+        limit=limit,
+        offset=offset,
+        order=order,
+    )
+    path = reports_dir / f"{report.benchmark_id}.json"
+    print_benchmark_report(report.to_dict(), path)
+
+
 def print_graph_result(result) -> None:
     print("\n=== Graph Run ===")
     print(f"Graph: {result.graph_id}")
@@ -484,6 +515,43 @@ def main() -> None:
         help="Benchmark reports directory",
     )
 
+    squad_parser = benchmark_sub.add_parser("squad", help="Run SQuAD validation")
+    squad_parser.add_argument(
+        "--mode",
+        choices=["agent", "direct"],
+        default="agent",
+        help="agent reads isolated evidence; direct is a no-context baseline",
+    )
+    squad_parser.add_argument("--limit", type=int, default=30)
+    squad_parser.add_argument("--offset", type=int, default=0)
+    squad_parser.add_argument(
+        "--order",
+        choices=["hash", "id"],
+        default="hash",
+        help="Deterministic sample order; hash gives broader article coverage",
+    )
+    squad_parser.add_argument(
+        "--dataset",
+        default="/data/xhjia/agent-harness-lab/datasets/squad/plain_text/validation.parquet",
+        help="SQuAD validation parquet path",
+    )
+    squad_parser.add_argument(
+        "--benchmark-root",
+        default="/data/xhjia/agent-harness-lab/tmp/evo-harness/squad",
+        help="Directory for isolated benchmark workspaces",
+    )
+    squad_parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=4,
+        help="Maximum agent loop steps per benchmark case",
+    )
+    squad_parser.add_argument(
+        "--reports-dir",
+        default=".evo/benchmarks/squad",
+        help="Benchmark reports directory",
+    )
+
     benchmark_report_parser = benchmark_sub.add_parser(
         "report", help="Show one benchmark report"
     )
@@ -660,6 +728,23 @@ def main() -> None:
                         level=args.level,
                         question_type=args.question_type,
                         balanced=args.balanced,
+                        max_steps=args.max_steps,
+                        reports_dir=Path(args.reports_dir).resolve(),
+                    )
+                )
+            except (FileNotFoundError, ValueError, KeyError) as exc:
+                parser.error(str(exc))
+
+        if args.benchmark_command == "squad":
+            try:
+                asyncio.run(
+                    async_benchmark_squad(
+                        dataset_path=Path(args.dataset).resolve(),
+                        benchmark_root=Path(args.benchmark_root).resolve(),
+                        mode=args.mode,
+                        limit=args.limit,
+                        offset=args.offset,
+                        order=args.order,
                         max_steps=args.max_steps,
                         reports_dir=Path(args.reports_dir).resolve(),
                     )

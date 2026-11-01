@@ -216,3 +216,55 @@ evo-harness benchmark compare \
 2. direct baseline 不是官方 baseline，而是用来衡量同一模型的 harness 增益。
 3. 30 条样本可以指导工程迭代，但不能声明统计显著性。
 4. 没有做多 seed；后续应至少重复 3 次或使用更大样本。
+
+## 8. SQuAD v0.6 结果
+
+SQuAD 更接近教育中的“阅读理解”：每题只有一个证据段落，要求返回精确短答案。
+
+```text
+数据：SQuAD validation
+样本：50 条；
+排序：md5(id)，确定性哈希采样；
+模型：deepseek-flash；
+温度：0；
+指标：normalized EM / token F1。
+```
+
+| Mode | EM | F1 | Valid Format | Context Read |
+|---|---:|---:|---:|---:|
+| direct / no evidence | 0.2200 | 0.3246 | 0.9600 | 0.0000 |
+| EvoHarness agent | **0.6600** | **0.8504** | **1.0000** | 1.0000 |
+| delta | **+0.4400** | **+0.5258** | **+0.0400** | +1.0000 |
+
+混淆视角：
+
+| direct / agent | agent right | agent wrong |
+|---|---:|---:|
+| direct right | 10 | 1 |
+| direct wrong | 23 | 16 |
+
+解释：
+
+1. EvoHarness 把 23 道 direct 答错的阅读理解题答对。
+2. 只把 1 道 direct 答对的题改错。
+3. evidence-grounded workspace 对精确阅读理解尤其有效。
+4. 平均单题耗时：direct 13.82s，agent 2.22s；这里不是算法复杂度结论，只记录当前 provider 行为。
+
+完整可提交摘要：
+
+```text
+benchmarks/squad/v0.6-n50-deepseek-flash.json
+```
+
+复现：
+
+```bash
+evo-harness benchmark squad --mode direct --limit 50 --order hash
+evo-harness benchmark squad --mode agent  --limit 50 --order hash
+```
+
+或：
+
+```bash
+bash scripts/run_squad_benchmarks.sh
+```

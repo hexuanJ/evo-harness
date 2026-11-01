@@ -168,6 +168,13 @@ v0.4，30 样本，`deepseek-flash`，温度 0：
 
 详见 `docs/BENCHMARKS.md`。
 
+SQuAD v0.6，50 样本：
+
+| Mode | EM | F1 | Valid Format |
+|---|---:|---:|---:|
+| direct | 0.2200 | 0.3246 | 0.9600 |
+| EvoHarness | 0.6600 | 0.8504 | 1.0000 |
+
 ## Graphs
 
 v0.5 支持显式业务工作流：

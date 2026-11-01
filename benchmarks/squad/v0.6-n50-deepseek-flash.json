@@ -1,0 +1,350 @@
+{
+  "benchmark": "squad-validation",
+  "setting": "provided-evidence agent vs no-context direct baseline",
+  "model": "deepseek-flash",
+  "temperature": 0.0,
+  "sample_order": "md5(id), deterministic hash order",
+  "count": 50,
+  "dataset_path": "/data/xhjia/agent-harness-lab/datasets/squad/plain_text/validation.parquet",
+  "reports": {
+    "direct": "b4d0fb122036471d894ef7cc60624475",
+    "agent": "6b17e6773a524c38a934fa7b95556c7f"
+  },
+  "direct": {
+    "benchmark_id": "b4d0fb122036471d894ef7cc60624475",
+    "count": 50,
+    "em": 0.22,
+    "f1": 0.32463157894736844,
+    "completed_rate": 1.0,
+    "context_read_rate": 0.0,
+    "answer_format_rate": 0.96,
+    "tool_errors": 0,
+    "error_count": 0,
+    "max_steps_count": 0,
+    "total_duration_seconds": 691.133159,
+    "average_duration_seconds": 13.822663,
+    "by_title": {
+      "Amazon_rainforest": {
+        "count": 2,
+        "em": 0.5,
+        "f1": 0.5
+      },
+      "American_Broadcasting_Company": {
+        "count": 3,
+        "em": 0.3333333333333333,
+        "f1": 0.4444444444444444
+      },
+      "Apollo_program": {
+        "count": 3,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Civil_disobedience": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.0
+      },
+      "Ctenophora": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.33333333333333337
+      },
+      "Doctor_Who": {
+        "count": 1,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Economic_inequality": {
+        "count": 2,
+        "em": 0.0,
+        "f1": 0.0
+      },
+      "European_Union_law": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.4
+      },
+      "Fresno,_California": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.0
+      },
+      "Genghis_Khan": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.0
+      },
+      "Geology": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.4
+      },
+      "Huguenot": {
+        "count": 2,
+        "em": 0.0,
+        "f1": 0.0
+      },
+      "Immune_system": {
+        "count": 2,
+        "em": 0.0,
+        "f1": 0.16666666666666666
+      },
+      "Imperialism": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.0
+      },
+      "Intergovernmental_Panel_on_Climate_Change": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.0
+      },
+      "Islamism": {
+        "count": 2,
+        "em": 0.0,
+        "f1": 0.0
+      },
+      "Kenya": {
+        "count": 2,
+        "em": 0.0,
+        "f1": 0.4
+      },
+      "Martin_Luther": {
+        "count": 2,
+        "em": 0.5,
+        "f1": 0.5
+      },
+      "Nikola_Tesla": {
+        "count": 5,
+        "em": 0.0,
+        "f1": 0.0
+      },
+      "Oxygen": {
+        "count": 3,
+        "em": 0.3333333333333333,
+        "f1": 0.5555555555555555
+      },
+      "Pharmacy": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.631578947368421
+      },
+      "Rhine": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.0
+      },
+      "Scottish_Parliament": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.3333333333333333
+      },
+      "Sky_(United_Kingdom)": {
+        "count": 1,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Super_Bowl_50": {
+        "count": 3,
+        "em": 0.3333333333333333,
+        "f1": 0.3333333333333333
+      },
+      "Teacher": {
+        "count": 2,
+        "em": 0.5,
+        "f1": 0.5
+      },
+      "Victoria_(Australia)": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.0
+      },
+      "Victoria_and_Albert_Museum": {
+        "count": 2,
+        "em": 0.0,
+        "f1": 0.5
+      },
+      "Warsaw": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.0
+      }
+    }
+  },
+  "agent": {
+    "benchmark_id": "6b17e6773a524c38a934fa7b95556c7f",
+    "count": 50,
+    "em": 0.66,
+    "f1": 0.8504168755221387,
+    "completed_rate": 1.0,
+    "context_read_rate": 1.0,
+    "answer_format_rate": 1.0,
+    "tool_errors": 0,
+    "error_count": 0,
+    "max_steps_count": 0,
+    "total_duration_seconds": 111.190455,
+    "average_duration_seconds": 2.223809,
+    "by_title": {
+      "Amazon_rainforest": {
+        "count": 2,
+        "em": 0.5,
+        "f1": 0.7857142857142858
+      },
+      "American_Broadcasting_Company": {
+        "count": 3,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Apollo_program": {
+        "count": 3,
+        "em": 0.6666666666666666,
+        "f1": 0.8888888888888888
+      },
+      "Civil_disobedience": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.33333333333333337
+      },
+      "Ctenophora": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.33333333333333337
+      },
+      "Doctor_Who": {
+        "count": 1,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Economic_inequality": {
+        "count": 2,
+        "em": 0.5,
+        "f1": 0.75
+      },
+      "European_Union_law": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.2222222222222222
+      },
+      "Fresno,_California": {
+        "count": 1,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Genghis_Khan": {
+        "count": 1,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Geology": {
+        "count": 1,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Huguenot": {
+        "count": 2,
+        "em": 0.5,
+        "f1": 0.9
+      },
+      "Immune_system": {
+        "count": 2,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Imperialism": {
+        "count": 1,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Intergovernmental_Panel_on_Climate_Change": {
+        "count": 1,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Islamism": {
+        "count": 2,
+        "em": 0.5,
+        "f1": 0.75
+      },
+      "Kenya": {
+        "count": 2,
+        "em": 0.0,
+        "f1": 0.7333333333333334
+      },
+      "Martin_Luther": {
+        "count": 2,
+        "em": 0.5,
+        "f1": 0.6052631578947368
+      },
+      "Nikola_Tesla": {
+        "count": 5,
+        "em": 0.4,
+        "f1": 0.7833333333333333
+      },
+      "Oxygen": {
+        "count": 3,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Pharmacy": {
+        "count": 1,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Rhine": {
+        "count": 1,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Scottish_Parliament": {
+        "count": 1,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Sky_(United_Kingdom)": {
+        "count": 1,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Super_Bowl_50": {
+        "count": 3,
+        "em": 0.6666666666666666,
+        "f1": 0.8888888888888888
+      },
+      "Teacher": {
+        "count": 2,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Victoria_(Australia)": {
+        "count": 1,
+        "em": 1.0,
+        "f1": 1.0
+      },
+      "Victoria_and_Albert_Museum": {
+        "count": 2,
+        "em": 0.5,
+        "f1": 0.8333333333333333
+      },
+      "Warsaw": {
+        "count": 1,
+        "em": 0.0,
+        "f1": 0.6666666666666666
+      }
+    }
+  },
+  "delta": {
+    "em": 0.44000000000000006,
+    "f1": 0.5257852965747702,
+    "answer_format_rate": 0.040000000000000036
+  },
+  "confusion": {
+    "direct_right_agent_right": 10,
+    "direct_right_agent_wrong": 1,
+    "direct_wrong_agent_right": 23,
+    "both_wrong": 16
+  },
+  "average_case_duration_seconds": {
+    "direct": 13.82266318,
+    "agent": 2.2238091
+  }
+}

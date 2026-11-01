@@ -526,6 +526,337 @@ class HotpotQABenchmark:
         )
 
 
+SQUAD_SYSTEM_PROMPT = """You are EvoHarness in a deterministic SQuAD evaluation.
+
+Rules:
+1. Use only the supplied evidence passage.
+2. Do not use external web pages.
+3. Return the shortest exact span that answers the question.
+4. Do not output explanations.
+5. The final line must be exactly:
+FINAL_ANSWER: <short answer>
+"""
+
+
+def load_squad_items(
+    dataset_path: Path,
+    limit: int | None = 5,
+    offset: int = 0,
+    order: str = "hash",
+) -> list[BenchmarkItem]:
+    """Load deterministic SQuAD validation rows from the parquet export."""
+
+    if not dataset_path.exists():
+        raise FileNotFoundError(f"benchmark dataset not found: {dataset_path}")
+
+    if order not in {"id", "hash"}:
+        raise ValueError("order must be 'id' or 'hash'")
+    order_sql = "ORDER BY md5(id)" if order == "hash" else "ORDER BY id"
+
+    con = duckdb.connect()
+    rows = con.execute(
+        f"""
+        SELECT id, title, context, question, answers
+        FROM read_parquet('{dataset_path}')
+        {order_sql}
+        LIMIT ? OFFSET ?
+        """,
+        [limit, offset],
+    ).fetchall()
+
+    return [
+        BenchmarkItem(
+            id=row[0],
+            question=row[3],
+            answer=row[4]["text"][0] if row[4]["text"] else "",
+            level=row[1],
+            type="reading-comprehension",
+            context={"text": row[2]},
+        )
+        for row in rows
+    ]
+
+
+def prepare_squad_case(
+    item: BenchmarkItem,
+    benchmark_root: Path,
+    mode: str,
+) -> Path:
+    safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", item.id)
+    workspace = benchmark_root / f"case_{safe_id}"
+    workspace.mkdir(parents=True, exist_ok=True)
+
+    if mode == "agent":
+        context = str((item.context or {}).get("text", ""))
+        (workspace / "evidence.md").write_text(
+            f"# {item.level}\n\n{context}\n",
+            encoding="utf-8",
+        )
+
+    output = workspace / "output"
+    if output.exists():
+        for path in output.glob("**/*"):
+            if path.is_file():
+                path.unlink()
+
+    return workspace
+
+
+def build_squad_agent(workspace: Path, max_steps: int = 4) -> AgentLoop:
+    policy = Policy(
+        workspace_root=workspace,
+        http_allow_domains=set(),
+        max_steps=max_steps,
+        allow_output_write=False,
+        allow_general_write=False,
+    )
+    registry = ToolRegistry()
+    registry.register(
+        Tool(
+            name="fs_read",
+            description="Read the SQuAD evidence passage.",
+            parameters={
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+            handler=fs_read,
+        )
+    )
+    registry.register(
+        Tool(
+            name="list_workspace",
+            description="List files in the isolated benchmark workspace.",
+            parameters={
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+            },
+            handler=list_workspace,
+        )
+    )
+    return AgentLoop(
+        model=OpenAICompatibleModel(temperature=0.0),
+        registry=registry,
+        policy=policy,
+        event_store=JsonlEventStore(Path(".evo/runs")),
+        system_prompt=SQUAD_SYSTEM_PROMPT,
+    )
+
+
+def build_squad_direct_agent(max_steps: int = 4) -> Callable[[Path], AgentLoop]:
+    def build(workspace: Path) -> AgentLoop:
+        policy = Policy(
+            workspace_root=workspace,
+            http_allow_domains=set(),
+            max_steps=max_steps,
+            allow_output_write=False,
+            allow_general_write=False,
+        )
+        return AgentLoop(
+            model=OpenAICompatibleModel(temperature=0.0),
+            registry=ToolRegistry(),
+            policy=policy,
+            event_store=JsonlEventStore(Path(".evo/runs")),
+            system_prompt=SQUAD_SYSTEM_PROMPT,
+        )
+
+    return build
+
+
+class SQuADBenchmark:
+    """Run the public SQuAD validation subset in direct/agent modes."""
+
+    def __init__(
+        self,
+        agent_builder: Callable[[Path], AgentLoop],
+        direct_agent_builder: Callable[[Path], AgentLoop] | None = None,
+        reports_dir: Path = Path(".evo/benchmarks/squad"),
+        max_steps: int = 4,
+    ):
+        self.agent_builder = agent_builder
+        self.direct_agent_builder = direct_agent_builder or agent_builder
+        self.reports_dir = Path(reports_dir)
+        self.max_steps = max_steps
+
+    def _task(self, item: BenchmarkItem, mode: str) -> str:
+        if mode == "agent":
+            return (
+                "Read evidence.md with fs_read. Use only that passage to answer.\n\n"
+                f"Question: {item.question}\n\n"
+                "Give the final line as: FINAL_ANSWER: <short answer>"
+            )
+        return (
+            f"Question: {item.question}\n\n"
+            "Give the final line as: FINAL_ANSWER: <short answer>"
+        )
+
+    def _evaluate(
+        self,
+        item: BenchmarkItem,
+        mode: str,
+        result,
+        duration: float,
+        error: str | None = None,
+    ) -> BenchmarkResult:
+        raw_answer = result.final_message if result is not None else ""
+        predicted = extract_final_answer(raw_answer)
+        tool_calls = result.tool_calls if result is not None else []
+        event_types = {
+            event.get("type", "") for event in (result.events if result else [])
+        }
+        em = exact_match(predicted, item.answer)
+        return BenchmarkResult(
+            item_id=item.id,
+            level=item.level,
+            question_type=item.type,
+            question=item.question,
+            gold_answer=item.answer,
+            predicted_answer=predicted,
+            raw_answer=raw_answer,
+            em=em,
+            f1=token_f1(predicted, item.answer),
+            correct=em == 1.0,
+            completed="run.completed" in event_types,
+            max_steps_reached="run.stopped.max_steps" in event_types,
+            run_error=error is not None,
+            duration_seconds=round(duration, 6),
+            tool_calls=len(tool_calls),
+            tool_errors=sum(
+                1
+                for call in tool_calls
+                if call.get("observation", {}).get("ok") is False
+            ),
+            context_file_read=mode == "agent"
+            and any(
+                call.get("tool") == "fs_read"
+                and call.get("observation", {}).get("ok") is True
+                and Path(str(call.get("args", {}).get("path", ""))).name
+                == "evidence.md"
+                for call in tool_calls
+            ),
+            evidence_selected=False,
+            answer_format_valid=bool(
+                re.search(r"FINAL_ANSWER\s*:", raw_answer, flags=re.IGNORECASE)
+            ),
+            run_id=result.run_id if result is not None else "",
+            trace_path=f".evo/runs/{result.run_id}.jsonl"
+            if result is not None
+            else None,
+            error=error,
+        )
+
+    async def run_case(
+        self,
+        item: BenchmarkItem,
+        benchmark_root: Path,
+        mode: str = "agent",
+    ) -> BenchmarkResult:
+        started = time.time()
+        if mode not in {"agent", "direct"}:
+            raise ValueError("mode must be 'agent' or 'direct'")
+
+        workspace = prepare_squad_case(item, benchmark_root, mode)
+        builder = self.direct_agent_builder if mode == "direct" else self.agent_builder
+        result = None
+        error = None
+        try:
+            result = await builder(workspace).run(self._task(item, mode))
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+        return self._evaluate(item, mode, result, time.time() - started, error)
+
+    async def run(
+        self,
+        dataset_path: Path,
+        benchmark_root: Path,
+        mode: str = "agent",
+        limit: int | None = 30,
+        offset: int = 0,
+        order: str = "hash",
+    ) -> BenchmarkReport:
+        items = load_squad_items(
+            dataset_path,
+            limit=limit,
+            offset=offset,
+            order=order,
+        )
+        results = [
+            await self.run_case(item, benchmark_root, mode) for item in items
+        ]
+        total = len(results)
+        duration = sum(result.duration_seconds for result in results)
+        by_title: dict[str, dict[str, float | int]] = {}
+        for title in sorted({result.level for result in results}):
+            subset = [result for result in results if result.level == title]
+            by_title[title] = {
+                "count": len(subset),
+                "em": sum(result.em for result in subset) / len(subset),
+                "f1": sum(result.f1 for result in subset) / len(subset),
+            }
+
+        report = BenchmarkReport(
+            benchmark_id=uuid.uuid4().hex,
+            benchmark="squad-validation",
+            mode=mode,
+            model=OpenAICompatibleModel().model,
+            dataset_path=str(dataset_path),
+            started_at=time.time(),
+            limit=limit,
+            offset=offset,
+            level=order,
+            max_steps=self.max_steps,
+            results=[result.to_dict() for result in results],
+            summary={
+                "count": total,
+                "em": sum(result.em for result in results) / total if total else 0.0,
+                "f1": sum(result.f1 for result in results) / total if total else 0.0,
+                "completed_rate": (
+                    sum(
+                        1
+                        for result in results
+                        if result.completed and not result.run_error
+                    )
+                    / total
+                    if total
+                    else 0.0
+                ),
+                "context_read_rate": (
+                    sum(1 for result in results if result.context_file_read) / total
+                    if total
+                    else 0.0
+                ),
+                "answer_format_rate": (
+                    sum(1 for result in results if result.answer_format_valid) / total
+                    if total
+                    else 0.0
+                ),
+                "tool_errors": sum(result.tool_errors for result in results),
+                "error_count": sum(1 for result in results if result.run_error),
+                "max_steps_count": sum(
+                    1 for result in results if result.max_steps_reached
+                ),
+                "total_duration_seconds": round(duration, 6),
+                "average_duration_seconds": round(duration / total, 6) if total else 0.0,
+                "by_title": by_title,
+            },
+        )
+        self._save_report(report)
+        return report
+
+    def _save_report(self, report: BenchmarkReport) -> None:
+        self.reports_dir.mkdir(parents=True, exist_ok=True)
+        path = self.reports_dir / f"{report.benchmark_id}.json"
+        path.write_text(
+            json.dumps(report.to_dict(), ensure_ascii=False, indent=2, default=str)
+            + "\n",
+            encoding="utf-8",
+        )
+        (self.reports_dir / f"{report.benchmark_id}.md").write_text(
+            render_benchmark_markdown(report),
+            encoding="utf-8",
+        )
+
+
 def load_benchmark_report(
     reports_dir: Path,
     identifier: str,
@@ -578,7 +909,7 @@ def render_benchmark_markdown(report: BenchmarkReport | dict[str, Any]) -> str:
     data = report.to_dict() if isinstance(report, BenchmarkReport) else report
     summary = data.get("summary", {})
     lines = [
-        f"# HotpotQA Benchmark {data.get('benchmark_id', '')}",
+        f"# {str(data.get('benchmark', 'agent-benchmark')).upper()} Benchmark {data.get('benchmark_id', '')}",
         "",
         f"- Mode: `{data.get('mode')}`",
         f"- Model: `{data.get('model')}`",
@@ -602,6 +933,23 @@ def render_benchmark_markdown(report: BenchmarkReport | dict[str, Any]) -> str:
             f"| {level} | {values.get('count', 0)} | "
             f"{values.get('em', 0):.4f} | {values.get('f1', 0):.4f} |"
         )
+
+    if summary.get("by_title"):
+        lines.extend(
+            [
+                "",
+                "## Per-title",
+                "",
+                "| Title | Count | EM | F1 |",
+                "|---|---:|---:|---:|",
+            ]
+        )
+        for title, values in summary.get("by_title", {}).items():
+            safe_title = str(title).replace("|", "\\|")
+            lines.append(
+                f"| {safe_title} | {values.get('count', 0)} | "
+                f"{values.get('em', 0):.4f} | {values.get('f1', 0):.4f} |"
+            )
 
     lines.extend(
         [

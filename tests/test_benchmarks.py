@@ -3,10 +3,12 @@ from pathlib import Path
 from evo_harness.benchmarks import (
     BenchmarkItem,
     HotpotQABenchmark,
+    SQuADBenchmark,
     exact_match,
     extract_final_answer,
     normalize_answer,
     prepare_hotpot_case,
+    prepare_squad_case,
     token_f1,
 )
 from evo_harness.loop import AgentRunResult
@@ -78,3 +80,57 @@ def test_benchmark_runner_scores_fake_agent(tmp_path: Path):
     assert result.evidence_selected is False
     assert result.answer_format_valid is True
     assert result.completed is True
+
+
+def test_squad_prepare_case_creates_isolated_evidence(tmp_path: Path):
+    item = BenchmarkItem(
+        id="squad-1",
+        question="What color is the cat?",
+        answer="black cat",
+        level="Cat",
+        type="reading-comprehension",
+        context={"text": "The cat is black."},
+    )
+    workspace = prepare_squad_case(item, tmp_path, "agent")
+    evidence = workspace / "evidence.md"
+    assert evidence.exists()
+    assert "The cat is black." in evidence.read_text(encoding="utf-8")
+
+
+def test_squad_benchmark_scores_fake_agent(tmp_path: Path):
+    class FakeAgent:
+        async def run(self, task):
+            return AgentRunResult(
+                run_id="squad-run-1",
+                final_message="FINAL_ANSWER: black cat",
+                tool_calls=[
+                    {
+                        "tool": "fs_read",
+                        "args": {"path": "evidence.md"},
+                        "observation": {"ok": True},
+                    }
+                ],
+                events=[{"type": "run.completed"}],
+            )
+
+    item = BenchmarkItem(
+        id="squad-1",
+        question="What color is the cat?",
+        answer="black cat",
+        level="Cat",
+        type="reading-comprehension",
+        context={"text": "The cat is black."},
+    )
+    benchmark = SQuADBenchmark(
+        agent_builder=lambda workspace: FakeAgent(),
+        direct_agent_builder=lambda workspace: FakeAgent(),
+        reports_dir=tmp_path / "reports",
+    )
+
+    import asyncio
+
+    result = asyncio.run(benchmark.run_case(item, tmp_path / "cases", "agent"))
+    assert result.em == 1.0
+    assert result.f1 == 1.0
+    assert result.context_file_read is True
+    assert result.answer_format_valid is True
