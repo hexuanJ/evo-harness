@@ -84,6 +84,7 @@ Rules:
 4. Do not add unsupported facts.
 5. Write complete explanations; the final Markdown must be at least 300
    characters while remaining grounded in the plan.
+6. Be concise and classroom-ready. Do not pad sentences to increase length.
 """,
         task_template="""请把以下教学计划写成 Markdown。
 
@@ -104,7 +105,8 @@ Rules:
 ## 常见误解
 ## 自测问题
 
-长度要求：全文不少于 300 个字符；类比和误解要解释清楚，但不得引入计划外事实。
+长度要求：全文 300–650 个字符；类比和误解要解释清楚，但不得引入计划外事实，
+也不要用重复表述凑字数。
 """,
         structured_output=False,
         model_role="writer",

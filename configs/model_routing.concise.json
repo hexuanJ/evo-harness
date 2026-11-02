@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "default": {
+    "model": "deepseek-flash",
+    "temperature": 0
+  },
+  "roles": {
+    "planner": {
+      "model": "deepseek-flash",
+      "temperature": 0
+    },
+    "writer": {
+      "model": "deepseek-flash",
+      "temperature": 0
+    }
+  }
+}

@@ -49,6 +49,12 @@ Unknown roles fail before execution. Eval reports then show per-node model,
 usage and estimated cost, so a routing decision can be defended with data
 rather than intuition.
 
+Routing changes are also evaluated with paired A/B experiments. For example, a
+“stronger planner” arm passed all education checks but used more tokens and was
+much slower, so it was rejected. A concise grounded-prompt arm preserved 3/3
+pass rate while reducing total tokens and average duration, but was marked only
+as a candidate for human review.
+
 ## Benchmark story
 
 Earlier 30-sample baselines showed:
@@ -134,3 +140,7 @@ That is already the default education graph design. The node only knows its
 role (`planner` or `writer`), while `configs/model_routing.example.json` maps
 the role to a model and temperature. Routing errors fail before graph side
 effects, and reports expose `node_models`, `node_usage` and `node_cost`.
+
+We do not promote a routing change on intuition. The routing A/B runner uses
+isolated workspaces, pairs the same case IDs, compares quality before cost or
+tokens, and refuses auto-promotion on ties or quality regressions.

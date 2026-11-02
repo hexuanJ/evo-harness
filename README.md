@@ -1,4 +1,4 @@
-# EvoHarness v0.11
+# EvoHarness v0.12
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -107,6 +107,35 @@ evo-harness graph eval run \
 5. summary 聚合每个模型的 token 用量和请求数。
 
 `configs/cost.example.json` 只示例 schema，不能当作真实报价。
+
+## v0.12 Routing A/B
+
+新增同一批 eval cases 下的 routing 对照实验：
+
+```bash
+evo-harness graph eval routing-ab \
+  --graph edu.explain-concept.graph \
+  --candidate-model-routing configs/model_routing.concise.json \
+  --limit 3
+```
+
+输出：
+
+```text
+.evo/routing_ab/<experiment_id>.json
+.evo/routing_ab/<experiment_id>.md
+```
+
+对比原则：
+
+1. 先比较 case pass rate；
+2. 再比较 check pass rate；
+3. 价格已知且币种一致时比较 estimated cost；
+4. 价格未知时只比较 token，不把 token 说成成本；
+5. 有质量回退就不晋升；
+6. 最终路由切换仍需人工审批。
+
+详细实验见 `docs/ROUTING_EXPERIMENTS.md`。
 
 ## v0.9 生产化能力
 

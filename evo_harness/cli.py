@@ -39,6 +39,12 @@ from .graphs import get_builtin_graph, list_builtin_graphs
 from .loop import AgentLoop
 from .model import OpenAICompatibleModel
 from .policy import default_policy
+from .routing_experiment import (
+    RoutingExperiment,
+    RoutingVariant,
+    render_routing_experiment,
+    save_routing_experiment,
+)
 from .router import ModelRouter
 from .skills import SkillRegistry
 from .tools import default_registry
@@ -516,6 +522,72 @@ def graph_eval_summary(
         print(f"Markdown summary: {md_path}")
 
 
+async def async_graph_routing_experiment(
+    graph_id: str,
+    workspace: Path,
+    evals_dir: Path,
+    reports_dir: Path,
+    experiment_root: Path,
+    baseline_name: str,
+    candidate_name: str,
+    baseline_model_routing: Path | str | None,
+    candidate_model_routing: Path | str | None,
+    baseline_cost_config: Path | str | None,
+    candidate_cost_config: Path | str | None,
+    limit: int | None,
+) -> None:
+    cases = list_graph_eval_cases(evals_dir, graph_id)
+    if not cases:
+        raise ValueError(f"no graph eval cases found for graph: {graph_id}")
+
+    variants = [
+        RoutingVariant(
+            name=baseline_name,
+            model_routing=baseline_model_routing,
+            cost_config=baseline_cost_config,
+            description="baseline routing arm",
+        ),
+        RoutingVariant(
+            name=candidate_name,
+            model_routing=candidate_model_routing,
+            cost_config=candidate_cost_config,
+            description="candidate routing arm",
+        ),
+    ]
+
+    def runner_builder(
+        case_workspace: Path,
+        variant: RoutingVariant,
+        variant_reports_dir: Path,
+    ):
+        return GraphEvalRunner(
+            graph_runner_builder=lambda inner_workspace: build_graph_runner(
+                inner_workspace,
+                model_routing=variant.model_routing,
+                cost_config=variant.cost_config,
+            ),
+            graph_provider=get_builtin_graph,
+            evals_dir=evals_dir,
+            reports_dir=variant_reports_dir,
+        )
+
+    experiment = RoutingExperiment(
+        graph_id=graph_id,
+        variants=variants,
+        eval_cases=cases,
+        graph_provider=get_builtin_graph,
+        graph_runner_builder=runner_builder,
+        source_workspace=workspace,
+        experiment_root=experiment_root,
+    )
+    report = await experiment.run(limit=limit)
+    saved_json, saved_md = save_routing_experiment(report, reports_dir)
+
+    print(render_routing_experiment(report))
+    print(f"JSON report: {saved_json}")
+    print(f"Markdown report: {saved_md}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="evo-harness")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -847,6 +919,64 @@ def main() -> None:
         help="Versioned cost pricing JSON path",
     )
 
+    routing_ab_parser = graph_eval_sub.add_parser(
+        "routing-ab",
+        help="Run paired A/B evals for two routing configurations",
+    )
+    routing_ab_parser.add_argument("--graph", required=True, help="Graph id")
+    routing_ab_parser.add_argument(
+        "--workspace",
+        default="./workspace",
+        help="Source workspace containing read-only eval inputs",
+    )
+    routing_ab_parser.add_argument(
+        "--evals-dir",
+        default="./evals/graphs",
+        help="Graph eval cases directory",
+    )
+    routing_ab_parser.add_argument(
+        "--reports-dir",
+        default=".evo/routing_ab",
+        help="Directory for A/B experiment JSON/Markdown reports",
+    )
+    routing_ab_parser.add_argument(
+        "--experiment-root",
+        default=".evo/routing_experiments",
+        help="Directory for isolated variant workspaces",
+    )
+    routing_ab_parser.add_argument(
+        "--baseline-name",
+        default="baseline",
+        help="Baseline routing arm name",
+    )
+    routing_ab_parser.add_argument(
+        "--candidate-name",
+        default="candidate",
+        help="Candidate routing arm name",
+    )
+    routing_ab_parser.add_argument(
+        "--baseline-model-routing",
+        help="Baseline model routing JSON; omit for runtime default model",
+    )
+    routing_ab_parser.add_argument(
+        "--candidate-model-routing",
+        default="configs/model_routing.example.json",
+        help="Candidate model routing JSON",
+    )
+    routing_ab_parser.add_argument(
+        "--baseline-cost-config",
+        help="Baseline cost pricing JSON",
+    )
+    routing_ab_parser.add_argument(
+        "--candidate-cost-config",
+        help="Candidate cost pricing JSON; omit to compare tokens only",
+    )
+    routing_ab_parser.add_argument(
+        "--limit",
+        type=int,
+        help="Run at most N eval cases per arm",
+    )
+
     graph_eval_report_parser = graph_eval_sub.add_parser(
         "report", help="Show one graph eval report"
     )
@@ -1137,6 +1267,27 @@ def main() -> None:
                         graph_id=args.graph,
                         reports_dir=Path(args.reports_dir).resolve(),
                         save=args.save,
+                    )
+                except (FileNotFoundError, ValueError) as exc:
+                    parser.error(str(exc))
+
+            if args.graph_eval_command == "routing-ab":
+                try:
+                    asyncio.run(
+                        async_graph_routing_experiment(
+                            graph_id=args.graph,
+                            workspace=Path(args.workspace).resolve(),
+                            evals_dir=Path(args.evals_dir).resolve(),
+                            reports_dir=Path(args.reports_dir).resolve(),
+                            experiment_root=Path(args.experiment_root).resolve(),
+                            baseline_name=args.baseline_name,
+                            candidate_name=args.candidate_name,
+                            baseline_model_routing=args.baseline_model_routing,
+                            candidate_model_routing=args.candidate_model_routing,
+                            baseline_cost_config=args.baseline_cost_config,
+                            candidate_cost_config=args.candidate_cost_config,
+                            limit=args.limit,
+                        )
                     )
                 except (FileNotFoundError, ValueError) as exc:
                     parser.error(str(exc))

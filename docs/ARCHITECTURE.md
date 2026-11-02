@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.11
+# EvoHarness Architecture v0.12
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -17,7 +17,9 @@ EvoHarness is a small, auditable agent runtime.
    provenance.
 9. Trace Plane: JSONL event stream for every model and tool action.
 10. Graph Plane: explicit business workflow nodes, raw deterministic state,
-   model-facing guarded templates, scoped tools, and checkpoints.
+    model-facing guarded templates, scoped tools, and checkpoints.
+11. Experiment Plane: paired routing A/B reports with isolated workspaces and
+    conservative promotion decisions.
 
 ## Current loop
 
@@ -47,7 +49,7 @@ User task
 ## Next increments
 
 1. Persistent, signed approval decisions.
-2. Candidate artifact patches with human approval.
-3. Promotion only after regression passes.
-4. Semantic/LLM-judge checks behind the deterministic verifier gate.
-5. Shadow routing and A/B comparisons for planner/writer roles.
+2. Persistent routing config versioning and rollback metadata.
+3. Candidate artifact patches with human approval.
+4. Promotion only after regression passes.
+5. Semantic/LLM-judge checks behind the deterministic verifier gate.

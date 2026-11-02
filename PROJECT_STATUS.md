@@ -356,3 +356,40 @@ python3 scripts/check_env.py
   - planner: `deepseek-v4-pro`;
   - writer: `deepseek-flash`.
 - Config examples intentionally use zero placeholders, not live prices.
+
+## v0.12 Routing A/B and Improvement Loop
+
+- Added `RoutingVariant`, `RoutingExperiment`, paired case comparison and
+  conservative experiment decisions.
+- Added isolated experiment workspaces:
+  - inputs are cloned per variant/case;
+  - stale `output/`, `.evo/` and caches are excluded;
+  - each variant writes its own eval reports.
+- Added JSON/Markdown experiment persistence.
+- Added CLI:
+  - `evo-harness graph eval routing-ab`.
+- Added quality-first decision rules:
+  1. case pass rate;
+  2. check pass rate;
+  3. known same-currency estimated cost;
+  4. total tokens;
+  5. tie means no promotion.
+- Added `configs/model_routing.concise.json`.
+- Added grounded length window to education explanation writer:
+  - minimum 300 characters;
+  - target 300–650 characters;
+  - explicit no-padding instruction.
+- Documented two real routing experiments.
+- Tests increased from 67 to 73.
+
+## v0.12 Regression Checks
+
+- Unit/regression tests: 73 passed.
+- First real A/B:
+  - default and strong-planner both passed 3/3;
+  - strong planner used +1,698 tokens and +17.84s average duration;
+  - rejected.
+- Second real A/B after concise prompt:
+  - both arms passed 3/3;
+  - concise-temp0 used -233 total tokens and -0.46s average duration;
+  - marked candidate for human review, not auto-promoted.

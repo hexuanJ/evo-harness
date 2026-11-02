@@ -16,6 +16,7 @@
 | Untrusted content | Raw tool output | Guard envelope for AgentLoop; graph provenance for LLM templates |
 | Cost | Token-only | Configurable estimate and aggregate report |
 | Model routing | Single model | Versioned role-based routing with per-node observability |
+| Routing decision | Intuition | Paired A/B with quality-first promotion gate |
 
 ## New event contract
 
@@ -55,7 +56,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.11 result: **67 passed**.
+v0.12 result: **73 passed**.
 
 Additional real-model regression after the changes:
 
@@ -71,6 +72,8 @@ Additional real-model regression after the changes:
 | HotpotQA untrusted wrapping | 12 guard events across 10 cases |
 | Routed explanation graph | 1/1 passed; planner=`deepseek-v4-pro`, writer=`deepseek-flash` |
 | Routed quiz graph | 1/1 passed; planner=`deepseek-v4-pro`, writer=`deepseek-flash` |
+| Strong-planner A/B | rejected: same quality, +1,698 tokens and +17.84s avg duration |
+| Concise-temp0 A/B | candidate for human review: same quality, -233 tokens, -0.46s avg duration |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly
@@ -102,5 +105,4 @@ score improvement.
    Candidate skill/graph patches should require eval-pass approval before
    becoming active versions.
 5. **Shadow routing**  
-   Role routing is explicit and auditable, but A/B shadow traffic and promotion
-   comparisons are not implemented yet.
+   Paired eval A/B is implemented. Production shadow traffic is not.

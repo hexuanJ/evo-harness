@@ -79,3 +79,10 @@ cost config, signed approval persistence and a candidate patch promotion gate.
 Model routing and versioned cost config are implemented in v0.11. The next
 strongest gaps are signed approval persistence, shadow routing/A-B promotion and
 candidate patch promotion.
+
+## 2026-11-02 routing A/B update
+
+v0.12 adds paired routing experiments and uses them to reject one intuitively
+appealing but inefficient route, while marking a concise grounded-prompt route
+as a human-review candidate. This closes the gap between “routing is supported”
+and “routing changes can be defended with reproducible evidence”.
