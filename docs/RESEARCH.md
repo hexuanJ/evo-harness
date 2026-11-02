@@ -86,3 +86,10 @@ v0.12 adds paired routing experiments and uses them to reject one intuitively
 appealing but inefficient route, while marking a concise grounded-prompt route
 as a human-review candidate. This closes the gap between “routing is supported”
 and “routing changes can be defended with reproducible evidence”.
+
+## 2026-11-02 promotion update
+
+v0.13 adds the final routing control loop: approved candidates become an
+auditable active pointer, and rollback metadata preserves the previous config.
+This turns the harness from an evaluation project into a small change-management
+system for model routing.

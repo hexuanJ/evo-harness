@@ -1,4 +1,4 @@
-# EvoHarness v0.12
+# EvoHarness v0.13
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -136,6 +136,40 @@ evo-harness graph eval routing-ab \
 6. 最终路由切换仍需人工审批。
 
 详细实验见 `docs/ROUTING_EXPERIMENTS.md`。
+
+## v0.13 Routing Promotion Gate
+
+A/B 结果现在可以进入人工晋升流程：
+
+```bash
+evo-harness graph routing promote \
+  --graph edu.explain-concept.graph \
+  --report .evo/routing_ab/<experiment_id>.json \
+  --variant concise-temp0 \
+  --approver alice \
+  --reason "3/3 pass; fewer tokens; reviewed samples" \
+  --confirm
+```
+
+运行 active route：
+
+```bash
+evo-harness graph run \
+  --graph edu.explain-concept.graph \
+  --use-active-routing
+```
+
+回滚：
+
+```bash
+evo-harness graph routing rollback \
+  --graph edu.explain-concept.graph \
+  --approver oncall \
+  --reason "restore known-good route" \
+  --confirm
+```
+
+详细规则见 `docs/PROMOTION_GATE.md`。
 
 ## v0.9 生产化能力
 

@@ -17,6 +17,7 @@
 | Cost | Token-only | Configurable estimate and aggregate report |
 | Model routing | Single model | Versioned role-based routing with per-node observability |
 | Routing decision | Intuition | Paired A/B with quality-first promotion gate |
+| Promotion | Manual file edit | Named approver, append-only history, active pointer and rollback |
 
 ## New event contract
 
@@ -56,7 +57,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.12 result: **73 passed**.
+v0.13 result: **76 passed**.
 
 Additional real-model regression after the changes:
 
@@ -74,6 +75,7 @@ Additional real-model regression after the changes:
 | Routed quiz graph | 1/1 passed; planner=`deepseek-v4-pro`, writer=`deepseek-flash` |
 | Strong-planner A/B | rejected: same quality, +1,698 tokens and +17.84s avg duration |
 | Concise-temp0 A/B | candidate for human review: same quality, -233 tokens, -0.46s avg duration |
+| Promotion store tests | promote, hash guard, rollback and audit history covered |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly
@@ -92,17 +94,17 @@ score improvement.
 
 ## Remaining production gaps
 
-1. **Approval persistence**  
-   Providers and decisions are pluggable but not yet persisted/signed for audit
-   replay in a multi-service deployment.
+1. **Signed approvals**  
+   Routing approvals are persisted and auditable but not cryptographically
+   signed or integrated with an external approval service.
 2. **Real price snapshots**  
    The loader is versioned, but repository examples intentionally do not carry
    live provider prices.
-3. **Semantic verifier**  
+3. **Candidate skill/graph patches**  
+   Routing promotion is complete first; the same gate should be generalized to
+   prompt/skill patches.
+4. **Semantic verifier**  
    Current business checks are deterministic; LLM/human rubric scoring is not
    yet part of the promotion gate.
-4. **Promotion gate**  
-   Candidate skill/graph patches should require eval-pass approval before
-   becoming active versions.
 5. **Shadow routing**  
    Paired eval A/B is implemented. Production shadow traffic is not.

@@ -39,6 +39,7 @@ from .graphs import get_builtin_graph, list_builtin_graphs
 from .loop import AgentLoop
 from .model import OpenAICompatibleModel
 from .policy import default_policy
+from .promotion import RoutingPromotionStore
 from .routing_experiment import (
     RoutingExperiment,
     RoutingVariant,
@@ -126,6 +127,25 @@ def parse_skill_inputs(raw_inputs: list[str] | None) -> dict[str, Any]:
             inputs[key] = value
 
     return inputs
+
+
+def active_model_routing_for(
+    graph_id: str,
+    promotions_root: Path,
+    enabled: bool,
+) -> Path | str | None:
+    if not enabled:
+        return None
+    return RoutingPromotionStore(promotions_root).active_model_routing_path(graph_id)
+
+
+def print_routing_status(status, history) -> None:
+    if status is None:
+        print("No active routing promotion.")
+        return
+    print(json.dumps(status.to_dict(), ensure_ascii=False, indent=2, default=str))
+    print("\n=== History ===")
+    print(json.dumps(history, ensure_ascii=False, indent=2, default=str))
 
 
 def print_run_result(result) -> None:
@@ -365,7 +385,15 @@ async def async_graph_run(
     require_approval: list[str] | None = None,
     model_routing: Path | str | None = None,
     cost_config: Path | str | None = None,
+    use_active_routing: bool = False,
+    promotions_root: Path | None = None,
 ) -> None:
+    if model_routing is None:
+        model_routing = active_model_routing_for(
+            graph_id,
+            promotions_root or Path(".evo/routing_promotions"),
+            use_active_routing,
+        )
     graph = get_builtin_graph(graph_id)
     runner = build_graph_runner(
         workspace,
@@ -385,17 +413,28 @@ async def async_graph_resume(
     require_approval: list[str] | None = None,
     model_routing: Path | str | None = None,
     cost_config: Path | str | None = None,
+    use_active_routing: bool = False,
+    promotions_root: Path | None = None,
 ) -> None:
+    checkpoint_store = GraphCheckpointStore(Path(".evo/checkpoints"))
+    checkpoint = checkpoint_store.read(run_id)
+    if checkpoint is None:
+        raise FileNotFoundError(f"graph checkpoint not found: {run_id}")
+
+    checkpoint_graph_id = str(checkpoint.get("graph_id"))
+    if model_routing is None:
+        model_routing = active_model_routing_for(
+            checkpoint_graph_id,
+            promotions_root or Path(".evo/routing_promotions"),
+            use_active_routing,
+        )
+
     runner = build_graph_runner(
         workspace,
         require_approval=require_approval,
         model_routing=model_routing,
         cost_config=cost_config,
     )
-    checkpoint = runner.checkpoint_store.read(run_id)
-    if checkpoint is None:
-        raise FileNotFoundError(f"graph checkpoint not found: {run_id}")
-
     graph = get_builtin_graph(str(checkpoint.get("graph_id")))
     result = await runner.resume(graph, run_id)
     print_graph_result(result)
@@ -468,7 +507,15 @@ async def async_graph_eval_run(
     offset: int = 0,
     model_routing: Path | str | None = None,
     cost_config: Path | str | None = None,
+    use_active_routing: bool = False,
+    promotions_root: Path | None = None,
 ) -> None:
+    if model_routing is None:
+        model_routing = active_model_routing_for(
+            graph_id,
+            promotions_root or Path(".evo/routing_promotions"),
+            use_active_routing,
+        )
     cases = list_graph_eval_cases(evals_dir, graph_id)
     cases = cases[offset:]
     if not cases:
@@ -586,6 +633,54 @@ async def async_graph_routing_experiment(
     print(render_routing_experiment(report))
     print(f"JSON report: {saved_json}")
     print(f"Markdown report: {saved_md}")
+
+
+def routing_promotion_status(
+    graph_id: str,
+    promotions_root: Path,
+) -> None:
+    store = RoutingPromotionStore(promotions_root)
+    print_routing_status(store.current(graph_id), store.history(graph_id))
+
+
+def routing_promotion_promote(
+    graph_id: str,
+    report_path: Path,
+    variant: str,
+    approver: str,
+    reason: str,
+    promotions_root: Path,
+    confirm: bool,
+) -> None:
+    store = RoutingPromotionStore(promotions_root)
+    active = store.promote(
+        graph_id=graph_id,
+        report_path=report_path,
+        variant=variant,
+        approver=approver,
+        reason=reason,
+        confirm=confirm,
+    )
+    print("=== Routing Promoted ===")
+    print(json.dumps(active.to_dict(), ensure_ascii=False, indent=2, default=str))
+
+
+def routing_promotion_rollback(
+    graph_id: str,
+    approver: str,
+    reason: str,
+    promotions_root: Path,
+    confirm: bool,
+) -> None:
+    store = RoutingPromotionStore(promotions_root)
+    active = store.rollback(
+        graph_id=graph_id,
+        approver=approver,
+        reason=reason,
+        confirm=confirm,
+    )
+    print("=== Routing Rolled Back ===")
+    print(json.dumps(active.to_dict(), ensure_ascii=False, indent=2, default=str))
 
 
 def main() -> None:
@@ -829,6 +924,16 @@ def main() -> None:
         "--cost-config",
         help="Versioned cost pricing JSON path",
     )
+    graph_run_parser.add_argument(
+        "--use-active-routing",
+        action="store_true",
+        help="Use the human-approved active routing pointer for this graph",
+    )
+    graph_run_parser.add_argument(
+        "--promotions-root",
+        default=".evo/routing_promotions",
+        help="Routing promotion store root",
+    )
 
     graph_resume_parser = graph_sub.add_parser(
         "resume", help="Resume a failed graph from its checkpoint"
@@ -853,6 +958,16 @@ def main() -> None:
         "--cost-config",
         help="Versioned cost pricing JSON path",
     )
+    graph_resume_parser.add_argument(
+        "--use-active-routing",
+        action="store_true",
+        help="Use the active routing pointer recorded in the checkpoint graph",
+    )
+    graph_resume_parser.add_argument(
+        "--promotions-root",
+        default=".evo/routing_promotions",
+        help="Routing promotion store root",
+    )
 
     graph_doctor_parser = graph_sub.add_parser(
         "doctor", help="Diagnose a graph run and classify its failure"
@@ -867,6 +982,75 @@ def main() -> None:
         "--save",
         action="store_true",
         help="Save JSON and Markdown diagnosis under .evo/graph_diagnostics",
+    )
+
+    graph_routing_parser = graph_sub.add_parser(
+        "routing",
+        help="Inspect, promote or roll back graph model routing",
+    )
+    graph_routing_sub = graph_routing_parser.add_subparsers(
+        dest="graph_routing_command", required=True
+    )
+    routing_status_parser = graph_routing_sub.add_parser(
+        "status", help="Show active routing and history"
+    )
+    routing_status_parser.add_argument("--graph", required=True)
+    routing_status_parser.add_argument(
+        "--promotions-root",
+        default=".evo/routing_promotions",
+    )
+    routing_promote_parser = graph_routing_sub.add_parser(
+        "promote", help="Promote the winning variant of a candidate A/B report"
+    )
+    routing_promote_parser.add_argument("--graph", required=True)
+    routing_promote_parser.add_argument(
+        "--report",
+        required=True,
+        help="Saved routing-ab experiment JSON",
+    )
+    routing_promote_parser.add_argument(
+        "--variant",
+        required=True,
+        help="Winning variant name from the A/B report",
+    )
+    routing_promote_parser.add_argument(
+        "--approver",
+        required=True,
+        help="Named human approver recorded in the audit history",
+    )
+    routing_promote_parser.add_argument(
+        "--reason",
+        required=True,
+        help="Review reason recorded in the audit history",
+    )
+    routing_promote_parser.add_argument(
+        "--promotions-root",
+        default=".evo/routing_promotions",
+    )
+    routing_promote_parser.add_argument(
+        "--confirm",
+        action="store_true",
+        help="Explicitly confirm human-approved promotion",
+    )
+    routing_rollback_parser = graph_routing_sub.add_parser(
+        "rollback", help="Roll back to the previous routing snapshot"
+    )
+    routing_rollback_parser.add_argument("--graph", required=True)
+    routing_rollback_parser.add_argument(
+        "--approver",
+        required=True,
+    )
+    routing_rollback_parser.add_argument(
+        "--reason",
+        required=True,
+    )
+    routing_rollback_parser.add_argument(
+        "--promotions-root",
+        default=".evo/routing_promotions",
+    )
+    routing_rollback_parser.add_argument(
+        "--confirm",
+        action="store_true",
     )
 
     graph_eval_parser = graph_sub.add_parser("eval", help="Run graph eval cases")
@@ -917,6 +1101,16 @@ def main() -> None:
     graph_eval_run_parser.add_argument(
         "--cost-config",
         help="Versioned cost pricing JSON path",
+    )
+    graph_eval_run_parser.add_argument(
+        "--use-active-routing",
+        action="store_true",
+        help="Use the human-approved active routing pointer for this graph",
+    )
+    graph_eval_run_parser.add_argument(
+        "--promotions-root",
+        default=".evo/routing_promotions",
+        help="Routing promotion store root",
     )
 
     routing_ab_parser = graph_eval_sub.add_parser(
@@ -1166,6 +1360,7 @@ def main() -> None:
                                 "allowed_tools": node.allowed_tools,
                                 "tool_name": node.tool_name,
                                 "structured_output": node.structured_output,
+                                "model_role": node.model_role,
                                 "allow_output_write": node.allow_output_write,
                                 "checks": node.checks,
                                 "route_output_path": node.route_output_path,
@@ -1196,6 +1391,8 @@ def main() -> None:
                         require_approval=args.require_approval,
                         model_routing=args.model_routing,
                         cost_config=args.cost_config,
+                        use_active_routing=args.use_active_routing,
+                        promotions_root=Path(args.promotions_root).resolve(),
                     )
                 )
             except (FileNotFoundError, KeyError, ValueError) as exc:
@@ -1210,6 +1407,8 @@ def main() -> None:
                         require_approval=args.require_approval,
                         model_routing=args.model_routing,
                         cost_config=args.cost_config,
+                        use_active_routing=args.use_active_routing,
+                        promotions_root=Path(args.promotions_root).resolve(),
                     )
                 )
             except (FileNotFoundError, KeyError, ValueError) as exc:
@@ -1223,6 +1422,32 @@ def main() -> None:
                     save=args.save,
                 )
             except (FileNotFoundError, KeyError, ValueError) as exc:
+                parser.error(str(exc))
+
+        if args.graph_command == "routing":
+            promotions_root = Path(args.promotions_root).resolve()
+            try:
+                if args.graph_routing_command == "status":
+                    routing_promotion_status(args.graph, promotions_root)
+                elif args.graph_routing_command == "promote":
+                    routing_promotion_promote(
+                        graph_id=args.graph,
+                        report_path=Path(args.report).resolve(),
+                        variant=args.variant,
+                        approver=args.approver,
+                        reason=args.reason,
+                        promotions_root=promotions_root,
+                        confirm=args.confirm,
+                    )
+                elif args.graph_routing_command == "rollback":
+                    routing_promotion_rollback(
+                        graph_id=args.graph,
+                        approver=args.approver,
+                        reason=args.reason,
+                        promotions_root=promotions_root,
+                        confirm=args.confirm,
+                    )
+            except (FileNotFoundError, ValueError) as exc:
                 parser.error(str(exc))
 
         if args.graph_command == "eval":
@@ -1244,6 +1469,8 @@ def main() -> None:
                             offset=args.offset,
                             model_routing=args.model_routing,
                             cost_config=args.cost_config,
+                            use_active_routing=args.use_active_routing,
+                            promotions_root=Path(args.promotions_root).resolve(),
                         )
                     )
                 except (FileNotFoundError, KeyError, ValueError) as exc:

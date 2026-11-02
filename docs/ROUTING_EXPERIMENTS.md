@@ -70,3 +70,6 @@ step should repeat the experiment after changing any prompt or routing config.
 5. Kept quality as the primary metric and only used token/cost as a tie-breaker.
 6. Made cost-aware tie-breaking possible only when all arms have known prices in
    the same currency; otherwise token totals are used.
+7. Added a promotion store so `candidate_for_promotion_after_human_review`
+   requires named approval, config hashes and rollback metadata before becoming
+   active.

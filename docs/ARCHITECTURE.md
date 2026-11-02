@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.12
+# EvoHarness Architecture v0.13
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -20,6 +20,8 @@ EvoHarness is a small, auditable agent runtime.
     model-facing guarded templates, scoped tools, and checkpoints.
 11. Experiment Plane: paired routing A/B reports with isolated workspaces and
     conservative promotion decisions.
+12. Promotion Plane: append-only routing history, atomic active pointer,
+    named approval metadata, semantic hash guards and rollback snapshots.
 
 ## Current loop
 
@@ -48,8 +50,8 @@ User task
 
 ## Next increments
 
-1. Persistent, signed approval decisions.
-2. Persistent routing config versioning and rollback metadata.
-3. Candidate artifact patches with human approval.
-4. Promotion only after regression passes.
-5. Semantic/LLM-judge checks behind the deterministic verifier gate.
+1. Signed approval payloads and external approval-service integration.
+2. Candidate skill/graph patch promotion with the same gate contract.
+3. Semantic/LLM-judge checks behind the deterministic verifier gate.
+4. Larger routing eval sets and production shadow traffic.
+5. Automatic canary analysis after promotion.

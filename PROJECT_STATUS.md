@@ -393,3 +393,28 @@ python3 scripts/check_env.py
   - both arms passed 3/3;
   - concise-temp0 used -233 total tokens and -0.46s average duration;
   - marked candidate for human review, not auto-promoted.
+
+## v0.13 Routing Promotion Store
+
+- Added `RoutingPromotionStore`:
+  - append-only JSONL history;
+  - atomic per-graph active pointer;
+  - named approver and review reason;
+  - explicit `confirm` gate;
+  - previous active snapshot for rollback.
+- Added promotion validation:
+  - only `candidate_for_promotion_after_human_review`;
+  - report graph must match target graph;
+  - promoted variant must equal experiment winner;
+  - winning variant must provide a routing file;
+  - experiment report SHA-256 is recorded;
+  - raw and canonical routing hashes are recorded.
+- Added hash guards:
+  - raw file hash detects accidental edits;
+  - canonical semantic hash catches content changes;
+  - rollback denies changed previous snapshots.
+- Added `graph routing status/promote/rollback` CLI.
+- Added `--use-active-routing` and `--promotions-root` to graph run, resume and
+  graph eval run.
+- Added graph show display for `model_role`.
+- Tests increased from 73 to 76.

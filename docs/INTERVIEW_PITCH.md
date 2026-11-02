@@ -144,3 +144,9 @@ effects, and reports expose `node_models`, `node_usage` and `node_cost`.
 We do not promote a routing change on intuition. The routing A/B runner uses
 isolated workspaces, pairs the same case IDs, compares quality before cost or
 tokens, and refuses auto-promotion on ties or quality regressions.
+
+After A/B, promotion is separate. A routing report only becomes active through
+`graph routing promote` with a named approver, review reason, explicit confirm
+flag, experiment hash, raw config hash and canonical semantic hash. The active
+pointer stores the previous snapshot, so rollback is auditable rather than a
+manual file edit.
