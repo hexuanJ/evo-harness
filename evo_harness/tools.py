@@ -29,6 +29,7 @@ class Tool:
     retry_on: tuple[type[BaseException], ...] = ()
     retry_on_result_failure: bool = False
     danger_level: str = "normal"
+    approval_required: bool = False
 
 
 class ToolRegistry:

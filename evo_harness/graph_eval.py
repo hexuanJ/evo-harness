@@ -62,6 +62,11 @@ class GraphEvalReport:
     trace_path: str | None = None
     checkpoint_path: str | None = None
     error: str | None = None
+    total_usage: dict[str, int] = field(default_factory=dict)
+    total_cost: dict[str, Any] = field(default_factory=dict)
+    untrusted_marked_count: int = 0
+    untrusted_flagged_count: int = 0
+    approvals_required_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -339,6 +344,18 @@ class GraphEvalRunner:
         runner = self.graph_runner_builder(workspace)
         result = await runner.run(graph, inputs)
         graph_duration = self._graph_duration(result)
+        events = result_events(result)
+        untrusted_marked_count = sum(
+            event.get("type") == "graph.tool.untrusted.marked" for event in events
+        )
+        untrusted_flagged_count = sum(
+            event.get("type") == "graph.tool.untrusted.flagged" for event in events
+        )
+        approvals_required_count = sum(
+            event.get("type")
+            in {"graph.tool.approval.approved", "graph.tool.approval.denied"}
+            for event in events
+        )
         verifications = verify_graph_result(
             case,
             result,
@@ -369,6 +386,11 @@ class GraphEvalRunner:
             trace_path=result.trace_path,
             checkpoint_path=f"{result.checkpoint_dir}/latest.json",
             error=result.error,
+            total_usage=dict(result.total_usage),
+            total_cost=dict(result.total_cost),
+            untrusted_marked_count=untrusted_marked_count,
+            untrusted_flagged_count=untrusted_flagged_count,
+            approvals_required_count=approvals_required_count,
         )
         self._save_report(report)
         return report
@@ -440,6 +462,17 @@ def render_graph_eval_markdown(report: GraphEvalReport | dict[str, Any]) -> str:
     ]
     if data.get("graph_duration_seconds") is not None:
         lines.append(f"- Graph duration: `{data.get('graph_duration_seconds'):.6f}s`")
+    if data.get("total_usage"):
+        lines.append(f"- Total tokens: `{data['total_usage'].get('total_tokens', 0)}`")
+    if data.get("total_cost"):
+        cost = data["total_cost"]
+        lines.append(
+            f"- Estimated cost: `{cost.get('amount', 0)} {cost.get('currency', 'USD')}` "
+            f"(pricing_known={str(cost.get('pricing_known', False)).lower()})"
+        )
+    lines.append(f"- Untrusted outputs marked: `{data.get('untrusted_marked_count', 0)}`")
+    lines.append(f"- Injection flags: `{data.get('untrusted_flagged_count', 0)}`")
+    lines.append(f"- Approval decisions: `{data.get('approvals_required_count', 0)}`")
     if data.get("trace_path"):
         lines.append(f"- Trace: `{data.get('trace_path')}`")
     if data.get("error"):

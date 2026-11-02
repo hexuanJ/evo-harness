@@ -63,3 +63,13 @@ what happens on bad paths. v0.9 focuses on bad paths:
 The next production gaps are human approval for `fs_write`/`http_get`, an
 untrusted-content guard, model routing by node, and a promotion gate for
 candidate skill/graph patches.
+
+## 2026-11-02 update
+
+The first two gaps above are now implemented in v0.10:
+
+1. Approval is a pluggable execution boundary, not just a TODO.
+2. Untrusted content has explicit framing and provenance.
+
+The remaining strongest internship differentiators are model routing, versioned
+cost config, signed approval persistence and a candidate patch promotion gate.

@@ -267,3 +267,47 @@ python3 scripts/check_env.py
 - SQuAD 10-case smoke: EvoHarness EM/F1 1.0000 / 1.0000.
 - HotpotQA all-hard 10-case smoke: EvoHarness EM/F1 0.5000 / 0.7286;
   10/10 selected evidence, 0 tool errors.
+
+## v0.10 Approval, Guard and Cost Ledger
+
+- Added a pluggable approval plane:
+  - `ApprovalProvider`, `StaticApprovalProvider`, `CallbackApprovalProvider`;
+  - `ConsoleApprovalProvider` for local CLI;
+  - deny-by-default when approval is required but no provider is configured;
+  - approval checks happen before handler execution;
+  - requests carry redacted arguments only;
+  - `tool.call.approval.approved/denied` and graph equivalents are traced.
+- Added policy-driven approval by `danger_level`.
+- Added `ContentGuard` and untrusted-data framing:
+  - deterministic delimiters and SHA-256 content digest;
+  - lexical prompt-injection flags for English and Chinese patterns;
+  - marker/tag escaping;
+  - coverage for `fs_read`, `http_get`, and `select_evidence`;
+  - `tool.call.untrusted.wrapped/flagged` events.
+- Added graph provenance without corrupting deterministic state:
+  - `GraphState.untrusted_paths`;
+  - graph state remains raw for checkpoints and verifiers;
+  - LLM task templates receive guarded model context;
+  - `graph.tool.untrusted.marked/flagged` events.
+- Added configurable cost estimation:
+  - `CostCalculator` supports exact and longest-prefix model pricing;
+  - unknown price reports `pricing_known=false` instead of inventing a price;
+  - `AgentRunResult.total_cost` and `GraphRunResult.total_cost`;
+  - cost fields in `model.usage`;
+  - cost/token aggregate in `graph.completed`;
+  - graph eval report records usage, cost, guard and approval counters.
+- Added CLI approval flags for `run`, `graph run`, and `graph resume`.
+- Made quiz writer prompt length requirement explicit after a real eval failure
+  at 348/350 characters; rerun passed.
+- Tests increased from 46 to 60.
+
+## v0.10 Regression Checks
+
+- Unit/regression tests: 60 passed.
+- Education explanation graph eval: 1/1 passed, 11/11 checks.
+- Education quiz graph eval: 1/1 passed, 12/12 checks.
+- SQuAD 10-case smoke: EvoHarness EM/F1 1.0000 / 1.0000.
+- HotpotQA all-hard 10-case smoke: EvoHarness EM/F1 0.5000 / 0.7286;
+  10/10 selected evidence, 0 tool errors.
+- SQuAD trace: 10/10 evidence reads marked untrusted.
+- HotpotQA trace: 12 untrusted guard events, 0 injection flags.

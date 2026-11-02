@@ -3,8 +3,16 @@ import json
 from pathlib import Path
 
 from evo_harness.context import ContextManager
+from evo_harness.costs import CostCalculator, ModelPrice
 from evo_harness.events import JsonlEventStore
 from evo_harness.executor import ToolExecutor
+from evo_harness.graph import (
+    END,
+    GraphCheckpointStore,
+    GraphDefinition,
+    GraphNode,
+    GraphRunner,
+)
 from evo_harness.loop import AgentLoop
 from evo_harness.policy import default_policy
 from evo_harness.tools import ToolRegistry
@@ -49,6 +57,31 @@ def test_agent_loop_records_usage(tmp_path: Path):
     assert usage_events[0]["data"]["total_tokens"] == 30
 
 
+def test_agent_loop_aggregates_configured_cost(tmp_path: Path):
+    model = UsageModel()
+    calculator = CostCalculator(
+        {
+            "fake-usage-model": ModelPrice(
+                input_per_million=1_000,
+                output_per_million=2_000,
+                currency="CNY",
+            )
+        }
+    )
+    loop = AgentLoop(
+        model=model,
+        registry=ToolRegistry(),
+        policy=default_policy(tmp_path),
+        event_store=JsonlEventStore(tmp_path / "runs"),
+        cost_calculator=calculator,
+    )
+    result = asyncio.run(loop.run("task"))
+
+    assert result.total_cost["amount"] == 0.04
+    assert result.total_cost["currency"] == "CNY"
+    assert result.total_cost["pricing_known"] is True
+
+
 def test_agent_loop_stops_before_model_when_budget_exhausted(tmp_path: Path):
     policy = default_policy(tmp_path)
     policy.max_total_tokens = 0
@@ -83,3 +116,55 @@ def test_agent_loop_allows_final_response_at_budget_limit(tmp_path: Path):
     assert not any(
         event["type"] == "run.stopped.token_budget" for event in result.events
     )
+
+
+def test_graph_runner_aggregates_usage_across_llm_nodes(tmp_path: Path):
+    graph = GraphDefinition(
+        id="usage.graph",
+        name="Usage Graph",
+        description="test",
+        scenario="test",
+        skill_id=None,
+        input_schema={"type": "object"},
+        start="planner",
+        nodes={
+            "planner": GraphNode(
+                name="planner",
+                kind="llm",
+                description="plan",
+                next_node="writer",
+                task_template="plan",
+            ),
+            "writer": GraphNode(
+                name="writer",
+                kind="llm",
+                description="write",
+                next_node=END,
+                task_template="write",
+            ),
+        },
+    )
+    calculator = CostCalculator(
+        {
+            "fake-usage-model": ModelPrice(
+                input_per_million=1_000,
+                output_per_million=2_000,
+                currency="CNY",
+            )
+        }
+    )
+    runner = GraphRunner(
+        model=UsageModel(),
+        registry=ToolRegistry(),
+        policy=default_policy(tmp_path),
+        event_store=JsonlEventStore(tmp_path / "runs"),
+        checkpoint_store=GraphCheckpointStore(tmp_path / "checkpoints"),
+        cost_calculator=calculator,
+    )
+    result = asyncio.run(runner.run(graph, {}))
+
+    assert result.status == "completed"
+    assert result.total_usage["model_request_count"] == 2
+    assert result.total_usage["total_tokens"] == 60
+    assert result.total_cost["amount"] == 0.08
+    assert result.total_cost["pricing_known"] is True

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .approvals import ApprovalProvider, ConsoleApprovalProvider
 from .benchmarks import (
     HotpotQABenchmark,
     SQuADBenchmark,
@@ -19,6 +20,7 @@ from .benchmarks import (
 )
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
+from .executor import ToolExecutor
 from .graph import GraphCheckpointStore, GraphRunner
 from .graph_diagnostics import diagnose_graph_run, render_graph_diagnosis
 from .graph_eval import (
@@ -40,26 +42,51 @@ from .skills import SkillRegistry
 from .tools import default_registry
 
 
-def build_agent(workspace: Path) -> AgentLoop:
+def build_agent(
+    workspace: Path,
+    *,
+    require_approval: list[str] | None = None,
+) -> AgentLoop:
     policy = default_policy(workspace)
+    if require_approval:
+        policy.require_approval_for = set(require_approval)
     registry = default_registry()
     event_store = JsonlEventStore(Path(".evo/runs"))
     model = OpenAICompatibleModel()
-    return AgentLoop(model=model, registry=registry, policy=policy, event_store=event_store)
+    provider: ApprovalProvider | None = (
+        ConsoleApprovalProvider() if require_approval else None
+    )
+    return AgentLoop(
+        model=model,
+        registry=registry,
+        policy=policy,
+        event_store=event_store,
+        tool_executor=ToolExecutor(registry, approval_provider=provider),
+    )
 
 
-def build_graph_runner(workspace: Path) -> GraphRunner:
+def build_graph_runner(
+    workspace: Path,
+    *,
+    require_approval: list[str] | None = None,
+) -> GraphRunner:
     policy = default_policy(workspace)
+    if require_approval:
+        policy.require_approval_for = set(require_approval)
     registry = default_registry()
     event_store = JsonlEventStore(Path(".evo/runs"))
     checkpoint_store = GraphCheckpointStore(Path(".evo/checkpoints"))
     model = OpenAICompatibleModel()
+    provider: ApprovalProvider | None = (
+        ConsoleApprovalProvider() if require_approval else None
+    )
     return GraphRunner(
         model=model,
         registry=registry,
         policy=policy,
         event_store=event_store,
         checkpoint_store=checkpoint_store,
+        approval_provider=provider,
     )
 
 
@@ -103,8 +130,9 @@ async def async_run(
     skill_id: str | None,
     inputs: dict[str, Any],
     skills_dir: Path,
+    require_approval: list[str] | None = None,
 ) -> None:
-    agent = build_agent(workspace)
+    agent = build_agent(workspace, require_approval=require_approval)
 
     rendered_task = task
     active_skill = None
@@ -316,9 +344,10 @@ async def async_graph_run(
     graph_id: str,
     inputs: dict[str, Any],
     workspace: Path,
+    require_approval: list[str] | None = None,
 ) -> None:
     graph = get_builtin_graph(graph_id)
-    runner = build_graph_runner(workspace)
+    runner = build_graph_runner(workspace, require_approval=require_approval)
     result = await runner.run(graph, inputs)
     print_graph_result(result)
     if result.status != "completed":
@@ -328,8 +357,9 @@ async def async_graph_run(
 async def async_graph_resume(
     run_id: str,
     workspace: Path,
+    require_approval: list[str] | None = None,
 ) -> None:
-    runner = build_graph_runner(workspace)
+    runner = build_graph_runner(workspace, require_approval=require_approval)
     checkpoint = runner.checkpoint_store.read(run_id)
     if checkpoint is None:
         raise FileNotFoundError(f"graph checkpoint not found: {run_id}")
@@ -482,6 +512,12 @@ def main() -> None:
         "--skills-dir",
         default="./skills",
         help="Skills directory, defaults to ./skills",
+    )
+    run_parser.add_argument(
+        "--require-approval",
+        action="append",
+        default=[],
+        help="Require approval for a tool danger level, repeatable: dangerous,network",
     )
 
     replay_parser = sub.add_parser("replay", help="Read a JSONL trace")
@@ -674,6 +710,12 @@ def main() -> None:
         default="./workspace",
         help="Workspace directory, defaults to ./workspace",
     )
+    graph_run_parser.add_argument(
+        "--require-approval",
+        action="append",
+        default=[],
+        help="Require approval for a tool danger level, repeatable: dangerous,network",
+    )
 
     graph_resume_parser = graph_sub.add_parser(
         "resume", help="Resume a failed graph from its checkpoint"
@@ -683,6 +725,12 @@ def main() -> None:
         "--workspace",
         default="./workspace",
         help="Workspace directory, defaults to ./workspace",
+    )
+    graph_resume_parser.add_argument(
+        "--require-approval",
+        action="append",
+        default=[],
+        help="Require approval for a tool danger level, repeatable: dangerous,network",
     )
 
     graph_doctor_parser = graph_sub.add_parser(
@@ -793,6 +841,7 @@ def main() -> None:
                     skill_id=args.skill,
                     inputs=inputs,
                     skills_dir=skills_dir,
+                    require_approval=args.require_approval,
                 )
             )
         except (KeyError, ValueError) as exc:
@@ -957,6 +1006,7 @@ def main() -> None:
                         graph_id=args.graph,
                         inputs=inputs,
                         workspace=Path(args.workspace).resolve(),
+                        require_approval=args.require_approval,
                     )
                 )
             except (FileNotFoundError, KeyError, ValueError) as exc:
@@ -968,6 +1018,7 @@ def main() -> None:
                     async_graph_resume(
                         run_id=args.run_id,
                         workspace=Path(args.workspace).resolve(),
+                        require_approval=args.require_approval,
                     )
                 )
             except (FileNotFoundError, KeyError, ValueError) as exc:

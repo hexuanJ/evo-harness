@@ -1,4 +1,4 @@
-# EvoHarness v0.9
+# EvoHarness v0.10
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -48,6 +48,37 @@ evo-harness replay .evo/runs/<run_id>.jsonl
 6. 模型 token 用量可观测，并可设置硬预算。
 7. 长上下文先做确定性压缩，不破坏 tool-call 消息配对。
 8. Skill、Graph、Eval、Benchmark、Doctor/Resume 构成业务回归闭环。
+
+## v0.10 安全与成本控制
+
+新增三层控制：
+
+```text
+Human Approval
+  dangerous/network 工具先请求 ApprovalProvider，拒绝则 handler 不执行
+
+Untrusted Content Guard
+  fs_read/http_get/select_evidence 输出统一包装为 untrusted data；
+  Graph 保留原始 state 给 verifier，模型只看到 provenance envelope
+
+Cost Ledger
+  model.usage 聚合为 AgentRunResult / GraphRunResult；
+  价格默认 unknown，可配置，不伪造 provider 报价
+```
+
+CLI 开启审批：
+
+```bash
+evo-harness graph run \
+  --graph edu.generate-quiz.graph \
+  --require-approval dangerous
+
+evo-harness run \
+  "整理资料并写入 output/report.md" \
+  --require-approval dangerous
+```
+
+测试与回归见 `docs/PRODUCTION_READINESS.md`。
 
 ## v0.9 生产化能力
 

@@ -12,6 +12,9 @@
 | Context | Could grow without bound | Deterministic compaction before every model request |
 | Graph tools | Direct handler call | Same ToolExecutor contract as AgentLoop |
 | Failure diagnostics | Generic tool failure | Separate `tool_argument_validation` and `tool_timeout` classes |
+| Approval | Not available | Pluggable approval provider; deny-by-default when required |
+| Untrusted content | Raw tool output | Guard envelope for AgentLoop; graph provenance for LLM templates |
+| Cost | Token-only | Configurable estimate and aggregate report |
 
 ## New event contract
 
@@ -24,6 +27,10 @@ Important JSONL events added in v0.9:
 {"type": "tool.call.timeout", "data": {"tool": "http_get"}}
 {"type": "tool.call.retry", "data": {"tool": "fs_read", "attempts": 2}}
 {"type": "run.stopped.token_budget", "data": {"max_total_tokens": 4000}}
+{"type": "tool.call.approval.denied", "data": {"tool": "fs_write", "approver": "console-user"}}
+{"type": "tool.call.untrusted.wrapped", "data": {"tool": "fs_read"}}
+{"type": "graph.tool.untrusted.marked", "data": {"state_paths": ["read_material.material"]}}
+{"type": "graph.tool.untrusted.flagged", "data": {"flags": [{"name": "override_instructions_zh"}]}}
 ```
 
 `tool.call.finished` now contains:
@@ -46,7 +53,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.9 result: **46 passed**.
+v0.10 result: **60 passed**.
 
 Additional real-model regression after the changes:
 
@@ -58,6 +65,14 @@ Additional real-model regression after the changes:
 | HotpotQA 10-case smoke, agent mode | EM/F1 0.5000 / 0.7286 |
 | HotpotQA evidence selection | 10/10 |
 | HotpotQA tool errors | 0 |
+| SQuAD untrusted wrapping | 10/10 evidence reads wrapped |
+| HotpotQA untrusted wrapping | 12 guard events across 10 cases |
+
+One quiz graph run initially failed `min_chars` at 348/350. The failure was
+used as an eval-driven prompt regression: the writer prompt now explicitly
+requires at least 350 grounded characters. The next run passed 12/12 checks.
+This is a useful interview example because it shows evals changing
+architecture/prompt policy instead of manually hiding a bad case.
 
 HotpotQA’s small v0.9 subset is all `hard` cases and is not directly comparable
 to the earlier mixed 30-case baseline. It is a regression smoke test; the next
@@ -66,16 +81,17 @@ score improvement.
 
 ## Remaining production gaps
 
-1. **Human approval plane**  
-   `fs_write` and `http_get` are policy-gated but not yet subject to an
-   interactive approval decision.
-2. **Untrusted-data guard**  
-   File/web content still needs explicit `data` framing to reduce prompt
-   injection risk.
-3. **Cost table**  
-   We store tokens but do not yet price per model/provider.
-4. **Model routing**  
+1. **Approval persistence**  
+   Providers and decisions are pluggable but not yet persisted/signed for audit
+   replay in a multi-service deployment.
+2. **Cost configuration**  
+   Default price is explicitly unknown; production deployments still need a
+   versioned price table.
+3. **Model routing**  
    Graph nodes cannot yet declare separate cheap/strong models.
+4. **Semantic verifier**  
+   Current business checks are deterministic; LLM/human rubric scoring is not
+   yet part of the promotion gate.
 5. **Promotion gate**  
    Candidate skill/graph patches should require eval-pass approval before
    becoming active versions.

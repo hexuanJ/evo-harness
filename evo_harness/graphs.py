@@ -216,6 +216,8 @@ Rules:
 2. Produce student-facing questions and teacher-facing answers.
 3. Use exactly these sections: 题目, 答案, 解析.
 4. Do not add unsupported facts.
+5. Write substantive explanations; the full worksheet must be at least 350
+   characters while staying grounded in the plan.
 """,
         task_template="""请把练习题计划写成 Markdown 工作表。
 
@@ -229,6 +231,8 @@ Rules:
 ## 题目
 ## 答案
 ## 解析
+
+长度要求：全文不少于 350 个字符；答案和解析要具体，但不得引入计划外事实。
 """,
         structured_output=False,
         retries=2,

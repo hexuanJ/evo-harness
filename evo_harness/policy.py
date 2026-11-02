@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -14,6 +14,7 @@ class Policy:
     allow_general_write: bool = False
     max_total_tokens: int | None = None
     max_context_chars: int = 80_000
+    require_approval_for: set[str] = field(default_factory=set)
 
     def __post_init__(self):
         self.workspace_root = self.workspace_root.resolve()

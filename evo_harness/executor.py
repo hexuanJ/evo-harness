@@ -7,6 +7,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from .approvals import (
+    ApprovalDecision,
+    ApprovalProvider,
+    DenyByDefaultApprovalProvider,
+    ToolApprovalRequest,
+)
+from .guard import ContentGuard, GuardedToolResult
 from .policy import Policy
 from .schema import SchemaValidationError, validate_schema
 from .tools import ToolRegistry, ToolResult
@@ -68,14 +75,26 @@ class ToolExecutionResult:
     validation_passed: bool = True
     validation_errors: list[str] = field(default_factory=list)
     timed_out: bool = False
+    approval_required: bool = False
+    approval_decision: ApprovalDecision | None = None
+    untrusted_wrapped: bool = False
+    injection_flags: list[dict[str, str]] = field(default_factory=list)
 
 
 class ToolExecutor:
     """Execute one tool with schema validation, timeout, retry and audit data."""
 
-    def __init__(self, registry: ToolRegistry, default_timeout: float = 30.0):
+    def __init__(
+        self,
+        registry: ToolRegistry,
+        default_timeout: float = 30.0,
+        approval_provider: ApprovalProvider | None = None,
+        content_guard: ContentGuard | None = None,
+    ):
         self.registry = registry
         self.default_timeout = default_timeout
+        self.approval_provider = approval_provider
+        self.content_guard = content_guard or ContentGuard()
 
     async def execute(
         self,
@@ -103,6 +122,36 @@ class ToolExecutor:
                 validation_passed=False,
                 validation_errors=[str(exc)],
             )
+
+        approval_required = bool(tool.approval_required) or (
+            tool.danger_level in policy.require_approval_for
+        )
+        decision: ApprovalDecision | None = None
+        if approval_required:
+            request = ToolApprovalRequest(
+                tool=name,
+                danger_level=tool.danger_level,
+                args=redact_value(args),
+                policy_reason=(
+                    "tool explicitly requires approval"
+                    if tool.approval_required
+                    else f"policy requires approval for {tool.danger_level} tools"
+                ),
+            )
+            provider = self.approval_provider or DenyByDefaultApprovalProvider()
+            decision = await provider.approve(request)
+            if not decision.approved:
+                return ToolExecutionResult(
+                    result=ToolResult(
+                        False,
+                        None,
+                        f"tool approval denied: {decision.reason}",
+                    ),
+                    duration_seconds=time.monotonic() - started,
+                    validation_passed=True,
+                    approval_required=True,
+                    approval_decision=decision,
+                )
 
         timeout = float(getattr(tool, "timeout_seconds", self.default_timeout))
         max_attempts = max(1, int(getattr(tool, "max_attempts", 1)))
@@ -144,10 +193,16 @@ class ToolExecutor:
         assert last_result is not None
         if last_result.error:
             last_result.error = redact_error(last_result.error)
+        guarded = self.content_guard.guard(name, last_result)
+        last_result = guarded.result
         return ToolExecutionResult(
             result=last_result,
             attempts=attempts,
             duration_seconds=time.monotonic() - started,
             validation_passed=True,
             timed_out=timed_out,
+            approval_required=approval_required,
+            approval_decision=decision,
+            untrusted_wrapped=guarded.untrusted_wrapped,
+            injection_flags=guarded.injection_flags,
         )

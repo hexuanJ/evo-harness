@@ -8,8 +8,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .approvals import ApprovalProvider
+from .costs import CostCalculator
 from .events import Event, JsonlEventStore
 from .executor import ToolExecutor, redact_value
+from .guard import ContentGuard, mark_untrusted
 from .loop import AgentLoop
 from .model import OpenAICompatibleModel
 from .policy import Policy
@@ -124,6 +127,7 @@ class GraphDefinition:
 class GraphState:
     inputs: dict[str, Any] = field(default_factory=dict)
     outputs: dict[str, dict[str, Any]] = field(default_factory=dict)
+    untrusted_paths: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -150,6 +154,7 @@ class GraphRunResult:
             "model_request_count": 0,
         }
     )
+    total_cost: dict[str, Any] = field(default_factory=dict)
 
 
 class GraphCheckpointStore:
@@ -293,13 +298,25 @@ class GraphRunner:
         policy: Policy,
         event_store: JsonlEventStore,
         checkpoint_store: GraphCheckpointStore,
+        tool_executor: ToolExecutor | None = None,
+        approval_provider: ApprovalProvider | None = None,
+        cost_calculator: CostCalculator | None = None,
     ):
         self.model = model
         self.registry = registry
         self.policy = policy
         self.event_store = event_store
         self.checkpoint_store = checkpoint_store
-        self.tool_executor = ToolExecutor(registry)
+        # Graph state is consumed by deterministic templates and verifiers, so a
+        # graph runner starts with raw tool data. Agent-facing guard framing is
+        # enabled in AgentLoop; graph-level untrusted provenance is the next
+        # increment after adding source-aware template rendering.
+        self.tool_executor = tool_executor or ToolExecutor(
+            registry,
+            approval_provider=approval_provider,
+            content_guard=ContentGuard(enabled=False),
+        )
+        self.cost_calculator = cost_calculator or CostCalculator()
 
     def _failure_type(self, error: str | None) -> str | None:
         if not error:
@@ -341,11 +358,23 @@ class GraphRunner:
         event = Event(type=type_, run_id=run_id, data=data, parent_id=parent_id)
         return self.event_store.append(event)
 
-    def _context(self, inputs: dict[str, Any], state: GraphState) -> dict[str, Any]:
+    def _context(
+        self,
+        inputs: dict[str, Any],
+        state: GraphState,
+        *,
+        guard_untrusted: bool = False,
+    ) -> dict[str, Any]:
         context: dict[str, Any] = dict(inputs)
         context["input"] = dict(inputs)
         for node_name, output in state.outputs.items():
-            context[node_name] = output
+            rendered_output = dict(output)
+            if guard_untrusted:
+                for key, value in rendered_output.items():
+                    path = f"{node_name}.{key}"
+                    if path in state.untrusted_paths and isinstance(value, str):
+                        rendered_output[key] = mark_untrusted(path, value).wrapped
+            context[node_name] = rendered_output
         return context
 
     def _validate_inputs(
@@ -375,6 +404,8 @@ class GraphRunner:
             max_steps=node.max_steps,
             allow_output_write=node.allow_output_write,
             allow_general_write=False,
+            require_approval_for=set(self.policy.require_approval_for),
+            max_context_chars=self.policy.max_context_chars,
         )
 
     async def _run_tool_node(
@@ -383,6 +414,7 @@ class GraphRunner:
         graph: GraphDefinition,
         node: GraphNode,
         context: dict[str, Any],
+        state: GraphState,
     ) -> dict[str, Any]:
         assert node.tool_name is not None
         args = render_args(node.args_template, context, node.name)
@@ -402,6 +434,23 @@ class GraphRunner:
             policy=self._node_policy(node),
         )
         result = execution.result
+        injection_flags = ContentGuard.inspect(node.tool_name, result)
+        untrusted_tool = node.tool_name in {
+            "fs_read",
+            "http_get",
+            "select_evidence",
+        }
+        # Keep graph state deterministic and raw. Only model-facing rendering
+        # wraps these values later through state.untrusted_paths.
+        if result.ok and untrusted_tool and node.output_map:
+            for key in node.output_map:
+                # File locations are harness-controlled metadata; content is the
+                # untrusted payload. Paths must stay available for exact checks.
+                if node.output_map[key] == "data.path":
+                    continue
+                path = f"{node.name}.{key}"
+                if path not in state.untrusted_paths:
+                    state.untrusted_paths.append(path)
         observation = {
             "ok": result.ok,
             "data": result.data,
@@ -417,8 +466,70 @@ class GraphRunner:
                 "duration_seconds": execution.duration_seconds,
                 "attempts": execution.attempts,
                 "validation_passed": execution.validation_passed,
+                "approval_required": execution.approval_required,
+                "untrusted_wrapped": execution.untrusted_wrapped,
+                "injection_flags": execution.injection_flags,
             },
         )
+
+        if execution.approval_required and execution.approval_decision:
+            await self._emit(
+                run_id,
+                "graph.tool.approval."
+                + ("approved" if execution.approval_decision.approved else "denied"),
+                {
+                    "node": node.name,
+                    "tool": node.tool_name,
+                    "approver": execution.approval_decision.approver,
+                    "decision_id": execution.approval_decision.decision_id,
+                    "reason": execution.approval_decision.reason,
+                },
+            )
+        if execution.untrusted_wrapped:
+            await self._emit(
+                run_id,
+                "graph.tool.untrusted.wrapped",
+                {"node": node.name, "tool": node.tool_name},
+            )
+        if execution.injection_flags:
+            await self._emit(
+                run_id,
+                "graph.tool.untrusted.flagged",
+                {
+                    "node": node.name,
+                    "tool": node.tool_name,
+                "flags": execution.injection_flags,
+            },
+        )
+        if injection_flags:
+            await self._emit(
+                run_id,
+                "graph.tool.untrusted.flagged",
+                {
+                    "node": node.name,
+                    "tool": node.tool_name,
+                    "flags": injection_flags,
+                },
+            )
+        if result.ok and untrusted_tool and node.output_map:
+            guarded_keys = [
+                key
+                for key, output_path in node.output_map.items()
+                if output_path != "data.path"
+            ]
+            if not guarded_keys:
+                return
+            await self._emit(
+                run_id,
+                "graph.tool.untrusted.marked",
+                {
+                    "node": node.name,
+                    "tool": node.tool_name,
+                    "state_paths": [
+                        f"{node.name}.{key}" for key in guarded_keys
+                    ],
+                },
+            )
 
         if not result.ok:
             raise RuntimeError(
@@ -444,6 +555,7 @@ class GraphRunner:
         node: GraphNode,
         task: str,
         total_usage: dict[str, int],
+        total_cost: dict[str, Any],
     ) -> dict[str, Any]:
         agent = AgentLoop(
             model=self.model,
@@ -452,6 +564,7 @@ class GraphRunner:
             event_store=self.event_store,
             system_prompt=node.system_prompt,
             lifecycle_prefix="graph.agent",
+            cost_calculator=self.cost_calculator,
         )
 
         await self._emit(
@@ -468,6 +581,16 @@ class GraphRunner:
             "model_request_count",
         ):
             total_usage[key] += int(result.total_usage.get(key, 0))
+        if result.total_cost:
+            merged = (
+                dict(result.total_cost)
+                if not total_cost
+                else CostCalculator.add_costs(total_cost, result.total_cost)
+            )
+            # Dictionaries are passed by reference, but rebinding would leave the
+            # caller's accumulator empty. Mutate the shared result accumulator.
+            total_cost.clear()
+            total_cost.update(merged)
 
         if node.structured_output:
             value = extract_json_object(raw)
@@ -615,6 +738,7 @@ class GraphRunner:
             "total_tokens": 0,
             "model_request_count": 0,
         }
+        total_cost: dict[str, Any] = {}
         while active_node and active_node != END:
             if len(executed) >= graph.max_node_executions:
                 raise GraphValidationError(
@@ -624,6 +748,11 @@ class GraphRunner:
             node = graph.nodes[active_node]
             executed.append(node.name)
             context = self._context(state.inputs, state)
+            model_context = self._context(
+                state.inputs,
+                state,
+                guard_untrusted=True,
+            )
             next_node = node.next_node
 
             await self._emit(
@@ -652,22 +781,32 @@ class GraphRunner:
                 try:
                     if node.kind == "tool":
                         output = await self._run_tool_node(
-                            run_id, graph, node, context
+                            run_id,
+                            graph,
+                            node,
+                            context,
+                            state,
                         )
                     elif node.kind == "verifier":
                         output = await self._run_verifier_node(
-                            run_id, node, context
+                            run_id,
+                            node,
+                            # Verifiers inspect raw values, not guard envelopes.
+                            context,
                         )
                     else:
                         assert node.task_template is not None
                         task = render_value(
-                            node.task_template, context, node.name
+                            node.task_template,
+                            model_context,
+                            node.name,
                         )
                         output = await self._run_llm_node(
                             run_id,
                             node,
                             task,
                             total_usage,
+                            total_cost,
                         )
                     break
                 except Exception as exc:
@@ -711,6 +850,7 @@ class GraphRunner:
                     failure_type=failure_type,
                     resumed=resumed,
                     total_usage=total_usage,
+                    total_cost=total_cost,
                 )
 
             if node.structured_output:
@@ -768,6 +908,8 @@ class GraphRunner:
                 "executed_nodes": executed,
                 "final_output": final_output,
                 "resumed": resumed,
+                "total_usage": total_usage,
+                "total_cost": total_cost,
             },
         )
         return GraphRunResult(
@@ -781,6 +923,7 @@ class GraphRunner:
             checkpoint_dir=str(self.checkpoint_store.root / run_id),
             resumed=resumed,
             total_usage=total_usage,
+            total_cost=total_cost,
         )
 
     async def resume(
