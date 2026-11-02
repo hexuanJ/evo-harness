@@ -15,6 +15,7 @@
 | Approval | Not available | Pluggable approval provider; deny-by-default when required |
 | Untrusted content | Raw tool output | Guard envelope for AgentLoop; graph provenance for LLM templates |
 | Cost | Token-only | Configurable estimate and aggregate report |
+| Model routing | Single model | Versioned role-based routing with per-node observability |
 
 ## New event contract
 
@@ -31,6 +32,7 @@ Important JSONL events added in v0.9:
 {"type": "tool.call.untrusted.wrapped", "data": {"tool": "fs_read"}}
 {"type": "graph.tool.untrusted.marked", "data": {"state_paths": ["read_material.material"]}}
 {"type": "graph.tool.untrusted.flagged", "data": {"flags": [{"name": "override_instructions_zh"}]}}
+{"type": "graph.llm.started", "data": {"model_role": "planner", "model": "deepseek-v4-pro", "routing_source": "configs/model_routing.example.json"}}
 ```
 
 `tool.call.finished` now contains:
@@ -53,7 +55,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.10 result: **60 passed**.
+v0.11 result: **67 passed**.
 
 Additional real-model regression after the changes:
 
@@ -67,12 +69,18 @@ Additional real-model regression after the changes:
 | HotpotQA tool errors | 0 |
 | SQuAD untrusted wrapping | 10/10 evidence reads wrapped |
 | HotpotQA untrusted wrapping | 12 guard events across 10 cases |
+| Routed explanation graph | 1/1 passed; planner=`deepseek-v4-pro`, writer=`deepseek-flash` |
+| Routed quiz graph | 1/1 passed; planner=`deepseek-v4-pro`, writer=`deepseek-flash` |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly
 requires at least 350 grounded characters. The next run passed 12/12 checks.
 This is a useful interview example because it shows evals changing
 architecture/prompt policy instead of manually hiding a bad case.
+
+The routed explanation graph run first failed `min_chars` at 297/300. The
+writer prompt was updated to require at least 300 grounded characters. Its next
+routed run passed 11/11 checks.
 
 HotpotQA’s small v0.9 subset is all `hard` cases and is not directly comparable
 to the earlier mixed 30-case baseline. It is a regression smoke test; the next
@@ -84,14 +92,15 @@ score improvement.
 1. **Approval persistence**  
    Providers and decisions are pluggable but not yet persisted/signed for audit
    replay in a multi-service deployment.
-2. **Cost configuration**  
-   Default price is explicitly unknown; production deployments still need a
-   versioned price table.
-3. **Model routing**  
-   Graph nodes cannot yet declare separate cheap/strong models.
-4. **Semantic verifier**  
+2. **Real price snapshots**  
+   The loader is versioned, but repository examples intentionally do not carry
+   live provider prices.
+3. **Semantic verifier**  
    Current business checks are deterministic; LLM/human rubric scoring is not
    yet part of the promotion gate.
-5. **Promotion gate**  
+4. **Promotion gate**  
    Candidate skill/graph patches should require eval-pass approval before
    becoming active versions.
+5. **Shadow routing**  
+   Role routing is explicit and auditable, but A/B shadow traffic and promotion
+   comparisons are not implemented yet.

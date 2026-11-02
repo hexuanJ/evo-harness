@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.10
+# EvoHarness Architecture v0.11
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -11,11 +11,12 @@ EvoHarness is a small, auditable agent runtime.
 4. Execution Plane: `ToolExecutor` for schema validation, approval, timeout,
    bounded retry, duration, attempts and secret redaction.
 5. Model Plane: OpenAI-compatible chat/tool-call provider with usage capture.
-6. Context Plane: deterministic compaction that preserves tool-call pairing.
-7. Content Plane: untrusted data framing, lexical injection flags and graph
+6. Routing Plane: versioned model roles resolved before graph execution.
+7. Context Plane: deterministic compaction that preserves tool-call pairing.
+8. Content Plane: untrusted data framing, lexical injection flags and graph
    provenance.
-8. Trace Plane: JSONL event stream for every model and tool action.
-9. Graph Plane: explicit business workflow nodes, raw deterministic state,
+9. Trace Plane: JSONL event stream for every model and tool action.
+10. Graph Plane: explicit business workflow nodes, raw deterministic state,
    model-facing guarded templates, scoped tools, and checkpoints.
 
 ## Current loop
@@ -24,6 +25,7 @@ EvoHarness is a small, auditable agent runtime.
 User task
   -> system policy prompt
   -> context compaction gate
+  -> resolved model route
   -> model request
   -> model usage / estimated cost event
   -> tool calls or final answer
@@ -45,8 +47,7 @@ User task
 ## Next increments
 
 1. Persistent, signed approval decisions.
-2. Model routing per graph node.
-3. Cost configuration files and price-source versioning.
-4. Candidate artifact patches with human approval.
-5. Promotion only after regression passes.
-6. Semantic/LLM-judge checks behind the deterministic verifier gate.
+2. Candidate artifact patches with human approval.
+3. Promotion only after regression passes.
+4. Semantic/LLM-judge checks behind the deterministic verifier gate.
+5. Shadow routing and A/B comparisons for planner/writer roles.

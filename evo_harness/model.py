@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import os
+import copy
 from pathlib import Path
 from typing import Any
 
 import httpx
+
+from .config import ModelRoute
 
 
 def load_dotenv(path: str | Path = ".env") -> None:
@@ -52,6 +55,16 @@ class OpenAICompatibleModel:
         self.temperature = temperature
         self.last_usage: dict[str, int] | None = None
 
+    def with_route(self, route: ModelRoute) -> "OpenAICompatibleModel":
+        """Return an independently configured client for one model role."""
+
+        configured = copy.copy(self)
+        configured.model = route.model
+        configured.temperature = route.temperature
+        configured.max_completion_tokens = route.max_completion_tokens
+        configured.last_usage = None
+        return configured
+
     async def chat(
         self,
         messages: list[dict[str, Any]],
@@ -70,6 +83,9 @@ class OpenAICompatibleModel:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
+
+        if getattr(self, "max_completion_tokens", None) is not None:
+            payload["max_tokens"] = int(self.max_completion_tokens)
 
         self.last_usage = None
         headers = {

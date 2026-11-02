@@ -16,6 +16,7 @@ from .guard import ContentGuard, mark_untrusted
 from .loop import AgentLoop
 from .model import OpenAICompatibleModel
 from .policy import Policy
+from .router import ModelRouter
 from .tools import ToolRegistry
 from .graph_verifier import run_verifier_checks
 
@@ -45,6 +46,7 @@ class GraphNode:
     allowed_tools: list[str] = field(default_factory=list)
     structured_output: bool = False
     output_schema: dict[str, Any] = field(default_factory=dict)
+    model_role: str | None = None
     checks: list[dict[str, Any]] = field(default_factory=list)
     route_output_path: str | None = None
     routes: dict[str, str] = field(default_factory=dict)
@@ -95,6 +97,12 @@ class GraphDefinition:
                     raise GraphValidationError(
                         f"structured llm node {name} missing output_schema"
                     )
+                if node.model_role is not None and not node.model_role.strip():
+                    raise GraphValidationError(f"llm node {name} has empty model_role")
+            elif node.model_role is not None:
+                raise GraphValidationError(
+                    f"non-llm node {name} cannot declare model_role"
+                )
 
             if node.kind == "verifier":
                 if not node.checks:
@@ -155,6 +163,9 @@ class GraphRunResult:
         }
     )
     total_cost: dict[str, Any] = field(default_factory=dict)
+    node_models: dict[str, str] = field(default_factory=dict)
+    node_usage: dict[str, dict[str, int]] = field(default_factory=dict)
+    node_cost: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 class GraphCheckpointStore:
@@ -301,6 +312,7 @@ class GraphRunner:
         tool_executor: ToolExecutor | None = None,
         approval_provider: ApprovalProvider | None = None,
         cost_calculator: CostCalculator | None = None,
+        model_router: ModelRouter | None = None,
     ):
         self.model = model
         self.registry = registry
@@ -317,6 +329,7 @@ class GraphRunner:
             content_guard=ContentGuard(enabled=False),
         )
         self.cost_calculator = cost_calculator or CostCalculator()
+        self.model_router = model_router
 
     def _failure_type(self, error: str | None) -> str | None:
         if not error:
@@ -556,9 +569,18 @@ class GraphRunner:
         task: str,
         total_usage: dict[str, int],
         total_cost: dict[str, Any],
+        node_models: dict[str, str],
+        node_usage: dict[str, dict[str, int]],
+        node_cost: dict[str, dict[str, Any]],
     ) -> dict[str, Any]:
+        routed = (
+            self.model_router.route(node.model_role)
+            if self.model_router
+            else None
+        )
+        model = routed.model if routed else self.model
         agent = AgentLoop(
-            model=self.model,
+            model=model,
             registry=self.registry.scoped(node.allowed_tools),
             policy=self._node_policy(node),
             event_store=self.event_store,
@@ -570,7 +592,14 @@ class GraphRunner:
         await self._emit(
             run_id,
             "graph.llm.started",
-            {"node": node.name, "task": task},
+            {
+                "node": node.name,
+                "task": task,
+                "model_role": routed.role if routed else "default",
+                "model": getattr(model, "model", "unknown"),
+                "temperature": getattr(model, "temperature", None),
+                "routing_source": routed.routing_source if routed else "runtime-default",
+            },
         )
         result = await agent.run(task, run_id=run_id)
         raw = result.final_message
@@ -581,6 +610,8 @@ class GraphRunner:
             "model_request_count",
         ):
             total_usage[key] += int(result.total_usage.get(key, 0))
+        node_usage[node.name] = dict(result.total_usage)
+        node_models[node.name] = str(getattr(model, "model", "unknown"))
         if result.total_cost:
             merged = (
                 dict(result.total_cost)
@@ -591,6 +622,8 @@ class GraphRunner:
             # caller's accumulator empty. Mutate the shared result accumulator.
             total_cost.clear()
             total_cost.update(merged)
+        if result.total_cost:
+            node_cost[node.name] = dict(result.total_cost)
 
         if node.structured_output:
             value = extract_json_object(raw)
@@ -739,6 +772,16 @@ class GraphRunner:
             "model_request_count": 0,
         }
         total_cost: dict[str, Any] = {}
+        node_models: dict[str, str] = {}
+        node_usage: dict[str, dict[str, int]] = {}
+        node_cost: dict[str, dict[str, Any]] = {}
+
+        # Resolve every configured role before doing side effects. A typo in a
+        # routing file should fail the graph immediately, not at its third node.
+        if self.model_router:
+            for node in graph.nodes.values():
+                if node.kind == "llm":
+                    self.model_router.route(node.model_role)
         while active_node and active_node != END:
             if len(executed) >= graph.max_node_executions:
                 raise GraphValidationError(
@@ -807,6 +850,9 @@ class GraphRunner:
                             task,
                             total_usage,
                             total_cost,
+                            node_models,
+                            node_usage,
+                            node_cost,
                         )
                     break
                 except Exception as exc:
@@ -851,6 +897,9 @@ class GraphRunner:
                     resumed=resumed,
                     total_usage=total_usage,
                     total_cost=total_cost,
+                    node_models=node_models,
+                    node_usage=node_usage,
+                    node_cost=node_cost,
                 )
 
             if node.structured_output:
@@ -910,6 +959,7 @@ class GraphRunner:
                 "resumed": resumed,
                 "total_usage": total_usage,
                 "total_cost": total_cost,
+                "node_models": node_models,
             },
         )
         return GraphRunResult(
@@ -924,6 +974,9 @@ class GraphRunner:
             resumed=resumed,
             total_usage=total_usage,
             total_cost=total_cost,
+            node_models=node_models,
+            node_usage=node_usage,
+            node_cost=node_cost,
         )
 
     async def resume(

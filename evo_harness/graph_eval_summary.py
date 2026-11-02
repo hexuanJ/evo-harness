@@ -7,6 +7,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .costs import CostCalculator
+
 
 @dataclass
 class GraphEvalSummary:
@@ -27,6 +29,12 @@ class GraphEvalSummary:
     cases: list[dict[str, Any]]
     generated_at: float = field(default_factory=time.time)
     reports_dir: str | None = None
+    total_usage: dict[str, int] = field(default_factory=dict)
+    total_cost: dict[str, Any] = field(default_factory=dict)
+    model_usage: dict[str, dict[str, int]] = field(default_factory=dict)
+    untrusted_marked_count: int = 0
+    untrusted_flagged_count: int = 0
+    approvals_required_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -76,6 +84,17 @@ def summarize_graph_eval_reports(
     verifier_stats: dict[str, dict[str, Any]] = {}
     failures: list[dict[str, Any]] = []
     cases: list[dict[str, Any]] = []
+    total_usage: dict[str, int] = {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "model_request_count": 0,
+    }
+    total_cost: dict[str, Any] = {}
+    model_usage: dict[str, dict[str, int]] = {}
+    untrusted_marked_count = 0
+    untrusted_flagged_count = 0
+    approvals_required_count = 0
 
     for report in reports:
         case_id = str(report.get("case_id", "unknown"))
@@ -114,6 +133,61 @@ def summarize_graph_eval_reports(
                     }
                 )
 
+        usage = report.get("total_usage")
+        if isinstance(usage, dict):
+            for key in total_usage:
+                total_usage[key] += int(usage.get(key, 0))
+
+        cost = report.get("total_cost")
+        if isinstance(cost, dict) and cost:
+            if not total_cost:
+                total_cost = dict(cost)
+            else:
+                try:
+                    total_cost = CostCalculator.add_costs(total_cost, cost)
+                except ValueError as exc:
+                    # Do not hide a configuration error when aggregating costs.
+                    raise ValueError(
+                        f"cannot aggregate graph eval costs for "
+                        f"{report.get('eval_id')}: {exc}"
+                    ) from exc
+
+        node_models = report.get("node_models")
+        node_usage = report.get("node_usage")
+        if isinstance(node_models, dict) and isinstance(node_usage, dict):
+            for node, model in node_models.items():
+                usage = node_usage.get(node)
+                if not isinstance(usage, dict):
+                    continue
+                stat = model_usage.setdefault(
+                    str(model),
+                    {
+                        "prompt_tokens": 0,
+                        "completion_tokens": 0,
+                        "total_tokens": 0,
+                        "model_request_count": 0,
+                        "node_runs": 0,
+                    },
+                )
+                for key in (
+                    "prompt_tokens",
+                    "completion_tokens",
+                    "total_tokens",
+                    "model_request_count",
+                ):
+                    stat[key] += int(usage.get(key, 0))
+                stat["node_runs"] += 1
+
+        untrusted_marked_count += int(
+            report.get("untrusted_marked_count", 0)
+        )
+        untrusted_flagged_count += int(
+            report.get("untrusted_flagged_count", 0)
+        )
+        approvals_required_count += int(
+            report.get("approvals_required_count", 0)
+        )
+
     for stat in verifier_stats.values():
         stat["pass_rate"] = _rate(int(stat["passed"]), int(stat["total"]))
 
@@ -140,6 +214,12 @@ def summarize_graph_eval_reports(
         failures=failures,
         cases=cases,
         reports_dir=str(reports_dir) if reports_dir else None,
+        total_usage=total_usage,
+        total_cost=total_cost,
+        model_usage=model_usage,
+        untrusted_marked_count=untrusted_marked_count,
+        untrusted_flagged_count=untrusted_flagged_count,
+        approvals_required_count=approvals_required_count,
     )
 
 
@@ -161,6 +241,38 @@ def render_graph_eval_summary(summary: GraphEvalSummary) -> str:
         lines.append(
             f"- Average graph duration: `{summary.average_graph_duration_seconds:.6f}s`"
         )
+    if summary.total_usage:
+        lines.append(f"- Total tokens: `{summary.total_usage['total_tokens']}`")
+    if summary.total_cost:
+        cost = summary.total_cost
+        lines.append(
+            f"- Estimated cost: `{cost.get('amount', 0)} "
+            f"{cost.get('currency', 'USD')}` "
+            f"(pricing_known={str(cost.get('pricing_known', False)).lower()})"
+        )
+    lines.append(
+        f"- Untrusted outputs marked: `{summary.untrusted_marked_count}`"
+    )
+    lines.append(f"- Injection flags: `{summary.untrusted_flagged_count}`")
+    lines.append(f"- Approval decisions: `{summary.approvals_required_count}`")
+
+    if summary.model_usage:
+        lines.extend(
+            [
+                "",
+                "## Model Usage",
+                "",
+                "| Model | Requests | Prompt | Completion | Total | Node Runs |",
+                "|---|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for model in sorted(summary.model_usage):
+            usage = summary.model_usage[model]
+            lines.append(
+                f"| `{model}` | {usage['model_request_count']} | "
+                f"{usage['prompt_tokens']} | {usage['completion_tokens']} | "
+                f"{usage['total_tokens']} | {usage['node_runs']} |"
+            )
 
     lines.extend(
         [

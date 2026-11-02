@@ -50,6 +50,7 @@ Rules:
 }}
 """,
         structured_output=True,
+        model_role="planner",
         output_schema={
             "type": "object",
             "required": [
@@ -81,6 +82,8 @@ Rules:
 2. Preserve the required section order.
 3. Keep language appropriate for the requested audience.
 4. Do not add unsupported facts.
+5. Write complete explanations; the final Markdown must be at least 300
+   characters while remaining grounded in the plan.
 """,
         task_template="""请把以下教学计划写成 Markdown。
 
@@ -100,8 +103,11 @@ Rules:
 ## 关键点
 ## 常见误解
 ## 自测问题
+
+长度要求：全文不少于 300 个字符；类比和误解要解释清楚，但不得引入计划外事实。
 """,
         structured_output=False,
+        model_role="writer",
         retries=2,
     )
 
@@ -194,6 +200,7 @@ Rules:
 }}
 """,
         structured_output=True,
+        model_role="planner",
         output_schema={
             "type": "object",
             "required": ["questions"],
@@ -235,6 +242,7 @@ Rules:
 长度要求：全文不少于 350 个字符；答案和解析要具体，但不得引入计划外事实。
 """,
         structured_output=False,
+        model_role="writer",
         retries=2,
     )
 

@@ -67,6 +67,9 @@ class GraphEvalReport:
     untrusted_marked_count: int = 0
     untrusted_flagged_count: int = 0
     approvals_required_count: int = 0
+    node_models: dict[str, str] = field(default_factory=dict)
+    node_usage: dict[str, dict[str, int]] = field(default_factory=dict)
+    node_cost: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -391,6 +394,9 @@ class GraphEvalRunner:
             untrusted_marked_count=untrusted_marked_count,
             untrusted_flagged_count=untrusted_flagged_count,
             approvals_required_count=approvals_required_count,
+            node_models=dict(result.node_models),
+            node_usage={key: dict(value) for key, value in result.node_usage.items()},
+            node_cost={key: dict(value) for key, value in result.node_cost.items()},
         )
         self._save_report(report)
         return report
@@ -470,6 +476,11 @@ def render_graph_eval_markdown(report: GraphEvalReport | dict[str, Any]) -> str:
             f"- Estimated cost: `{cost.get('amount', 0)} {cost.get('currency', 'USD')}` "
             f"(pricing_known={str(cost.get('pricing_known', False)).lower()})"
         )
+    if data.get("node_models"):
+        models = ", ".join(
+            f"`{node}={model}`" for node, model in data["node_models"].items()
+        )
+        lines.append(f"- Node models: {models}")
     lines.append(f"- Untrusted outputs marked: `{data.get('untrusted_marked_count', 0)}`")
     lines.append(f"- Injection flags: `{data.get('untrusted_flagged_count', 0)}`")
     lines.append(f"- Approval decisions: `{data.get('approvals_required_count', 0)}`")

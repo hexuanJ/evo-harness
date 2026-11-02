@@ -311,3 +311,48 @@ python3 scripts/check_env.py
   10/10 selected evidence, 0 tool errors.
 - SQuAD trace: 10/10 evidence reads marked untrusted.
 - HotpotQA trace: 12 untrusted guard events, 0 injection flags.
+
+## v0.11 Model Routing and Price Config
+
+- Added versioned model routing config:
+  - schema `version: 1`;
+  - default route;
+  - named roles;
+  - model, temperature and `max_completion_tokens`;
+  - strict config validation.
+- Added `ModelRouter` and isolated model instances per GraphNode.
+- Added `GraphNode.model_role`; non-LLM nodes reject the field.
+- Education graphs now use logical roles:
+  - `planner`: structured planning nodes;
+  - `writer`: final education writing nodes.
+- Unknown model roles fail before graph side effects.
+- Added routing source and resolved model/temperature to `graph.llm.started`.
+- Added `GraphRunResult.node_models`, `node_usage`, and `node_cost`.
+- Added versioned cost config loader:
+  - exact and prefix prices;
+  - currency validation;
+  - `price_source`;
+  - `cost_config_version`.
+- Added CLI flags:
+  - `graph run --model-routing/--cost-config`;
+  - `graph resume --model-routing/--cost-config`;
+  - `graph eval run --model-routing/--cost-config`.
+- Added GraphEvalReport and summary aggregation:
+  - per-node models, usage and cost;
+  - model-level request/token totals;
+  - guard and approval counters.
+- Eval-driven prompt correction:
+  - routed explanation graph first failed at 297/300 chars;
+  - writer prompt now explicitly requires >=300 grounded chars;
+  - next routed run passed.
+- Tests increased from 60 to 67.
+
+## v0.11 Regression Checks
+
+- Unit/regression tests: 67 passed.
+- Routed education explanation graph eval: 1/1 passed, 11/11 checks.
+- Routed education quiz graph eval: 1/1 passed, 12/12 checks.
+- Routed node models observed:
+  - planner: `deepseek-v4-pro`;
+  - writer: `deepseek-flash`.
+- Config examples intentionally use zero placeholders, not live prices.

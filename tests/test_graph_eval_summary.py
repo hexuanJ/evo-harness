@@ -49,6 +49,64 @@ def test_summary_aggregates_reports_and_rank_weak_verifiers():
     assert "material_read" in render_graph_eval_summary(summary)
 
 
+def test_summary_aggregates_model_usage_and_guard_counters():
+    reports = [
+        {
+            **make_report("e1", "case-1", True),
+            "total_usage": {
+                "prompt_tokens": 10,
+                "completion_tokens": 20,
+                "total_tokens": 30,
+                "model_request_count": 1,
+            },
+            "node_models": {"planner": "strong"},
+            "node_usage": {
+                "planner": {
+                    "prompt_tokens": 10,
+                    "completion_tokens": 20,
+                    "total_tokens": 30,
+                    "model_request_count": 1,
+                }
+            },
+            "untrusted_marked_count": 1,
+            "untrusted_flagged_count": 0,
+            "approvals_required_count": 2,
+        },
+        {
+            **make_report("e2", "case-2", True),
+            "total_usage": {
+                "prompt_tokens": 5,
+                "completion_tokens": 10,
+                "total_tokens": 15,
+                "model_request_count": 1,
+            },
+            "node_models": {"planner": "strong"},
+            "node_usage": {
+                "planner": {
+                    "prompt_tokens": 5,
+                    "completion_tokens": 10,
+                    "total_tokens": 15,
+                    "model_request_count": 1,
+                }
+            },
+            "untrusted_marked_count": 2,
+            "untrusted_flagged_count": 1,
+            "approvals_required_count": 0,
+        },
+    ]
+    summary = summarize_graph_eval_reports(reports)
+
+    assert summary.total_usage["total_tokens"] == 45
+    assert summary.model_usage["strong"]["total_tokens"] == 45
+    assert summary.model_usage["strong"]["node_runs"] == 2
+    assert summary.untrusted_marked_count == 3
+    assert summary.untrusted_flagged_count == 1
+    assert summary.approvals_required_count == 2
+    rendered = render_graph_eval_summary(summary)
+    assert "Model Usage" in rendered
+    assert "`strong`" in rendered
+
+
 def test_load_reports_filters_by_graph_and_save_summary(tmp_path: Path):
     reports_dir = tmp_path / "reports"
     reports_dir.mkdir()

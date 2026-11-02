@@ -1,4 +1,4 @@
-# EvoHarness v0.10
+# EvoHarness v0.11
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -79,6 +79,34 @@ evo-harness run \
 ```
 
 测试与回归见 `docs/PRODUCTION_READINESS.md`。
+
+## v0.11 Model Routing
+
+教育 graph 的 LLM 节点现在声明逻辑角色：
+
+```text
+concept_planner / quiz_planner  -> model_role="planner"
+education_writer / quiz_writer  -> model_role="writer"
+```
+
+角色由 versioned JSON 解析：
+
+```bash
+evo-harness graph eval run \
+  --graph edu.explain-concept.graph \
+  --model-routing configs/model_routing.example.json \
+  --cost-config configs/cost.example.json
+```
+
+特性：
+
+1. 未知 model role 在执行前失败；
+2. 每个节点可配置 model / temperature / max_completion_tokens；
+3. trace 记录 `model_role`、resolved model 和 routing source；
+4. eval 报告记录 per-node model、usage、cost；
+5. summary 聚合每个模型的 token 用量和请求数。
+
+`configs/cost.example.json` 只示例 schema，不能当作真实报价。
 
 ## v0.9 生产化能力
 

@@ -43,6 +43,12 @@ stop at a hard token budget, and graph results aggregate usage across nodes.
 Price lookup is configurable; when a price is not configured, reports explicitly
 say `pricing_known=false` instead of inventing a stale number.
 
+Graph LLM nodes declare logical roles such as `planner` and `writer`. A
+versioned routing file resolves each role to a concrete model and temperature.
+Unknown roles fail before execution. Eval reports then show per-node model,
+usage and estimated cost, so a routing decision can be defended with data
+rather than intuition.
+
 ## Benchmark story
 
 Earlier 30-sample baselines showed:
@@ -121,3 +127,10 @@ failure/feedback -> candidate skill or graph patch
 
 This follows the practical part of BerriAI-style self-improvement while keeping
 the harness in control.
+
+### “如果 planner 要强模型、writer 要便宜模型怎么办？”
+
+That is already the default education graph design. The node only knows its
+role (`planner` or `writer`), while `configs/model_routing.example.json` maps
+the role to a model and temperature. Routing errors fail before graph side
+effects, and reports expose `node_models`, `node_usage` and `node_cost`.

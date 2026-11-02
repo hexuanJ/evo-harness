@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "prices": {
+    "deepseek-flash": {
+      "input_per_million": 0,
+      "output_per_million": 0,
+      "currency": "CNY"
+    },
+    "deepseek-v4-pro": {
+      "input_per_million": 0,
+      "output_per_million": 0,
+      "currency": "CNY"
+    }
+  }
+}

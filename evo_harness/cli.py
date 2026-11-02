@@ -18,6 +18,7 @@ from .benchmarks import (
     load_benchmark_report,
     render_benchmark_markdown,
 )
+from .config import load_cost_config, load_model_routing_config
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
 from .executor import ToolExecutor
@@ -38,6 +39,7 @@ from .graphs import get_builtin_graph, list_builtin_graphs
 from .loop import AgentLoop
 from .model import OpenAICompatibleModel
 from .policy import default_policy
+from .router import ModelRouter
 from .skills import SkillRegistry
 from .tools import default_registry
 
@@ -69,6 +71,8 @@ def build_graph_runner(
     workspace: Path,
     *,
     require_approval: list[str] | None = None,
+    model_routing: Path | str | None = None,
+    cost_config: Path | str | None = None,
 ) -> GraphRunner:
     policy = default_policy(workspace)
     if require_approval:
@@ -77,6 +81,12 @@ def build_graph_runner(
     event_store = JsonlEventStore(Path(".evo/runs"))
     checkpoint_store = GraphCheckpointStore(Path(".evo/checkpoints"))
     model = OpenAICompatibleModel()
+    model_router = (
+        ModelRouter(model, load_model_routing_config(model_routing))
+        if model_routing
+        else None
+    )
+    cost = load_cost_config(cost_config) if cost_config else None
     provider: ApprovalProvider | None = (
         ConsoleApprovalProvider() if require_approval else None
     )
@@ -87,6 +97,8 @@ def build_graph_runner(
         event_store=event_store,
         checkpoint_store=checkpoint_store,
         approval_provider=provider,
+        model_router=model_router,
+        cost_calculator=cost,
     )
 
 
@@ -345,9 +357,16 @@ async def async_graph_run(
     inputs: dict[str, Any],
     workspace: Path,
     require_approval: list[str] | None = None,
+    model_routing: Path | str | None = None,
+    cost_config: Path | str | None = None,
 ) -> None:
     graph = get_builtin_graph(graph_id)
-    runner = build_graph_runner(workspace, require_approval=require_approval)
+    runner = build_graph_runner(
+        workspace,
+        require_approval=require_approval,
+        model_routing=model_routing,
+        cost_config=cost_config,
+    )
     result = await runner.run(graph, inputs)
     print_graph_result(result)
     if result.status != "completed":
@@ -358,8 +377,15 @@ async def async_graph_resume(
     run_id: str,
     workspace: Path,
     require_approval: list[str] | None = None,
+    model_routing: Path | str | None = None,
+    cost_config: Path | str | None = None,
 ) -> None:
-    runner = build_graph_runner(workspace, require_approval=require_approval)
+    runner = build_graph_runner(
+        workspace,
+        require_approval=require_approval,
+        model_routing=model_routing,
+        cost_config=cost_config,
+    )
     checkpoint = runner.checkpoint_store.read(run_id)
     if checkpoint is None:
         raise FileNotFoundError(f"graph checkpoint not found: {run_id}")
@@ -434,6 +460,8 @@ async def async_graph_eval_run(
     reports_dir: Path,
     limit: int | None,
     offset: int = 0,
+    model_routing: Path | str | None = None,
+    cost_config: Path | str | None = None,
 ) -> None:
     cases = list_graph_eval_cases(evals_dir, graph_id)
     cases = cases[offset:]
@@ -441,7 +469,12 @@ async def async_graph_eval_run(
         raise ValueError(f"no graph eval cases found for graph: {graph_id}")
 
     runner = GraphEvalRunner(
-        graph_runner_builder=build_graph_runner,
+        graph_runner_builder=lambda workspace: build_graph_runner(
+            workspace,
+            require_approval=None,
+            model_routing=model_routing,
+            cost_config=cost_config,
+        ),
         graph_provider=get_builtin_graph,
         evals_dir=evals_dir,
         reports_dir=reports_dir,
@@ -716,6 +749,14 @@ def main() -> None:
         default=[],
         help="Require approval for a tool danger level, repeatable: dangerous,network",
     )
+    graph_run_parser.add_argument(
+        "--model-routing",
+        help="Versioned model routing JSON path",
+    )
+    graph_run_parser.add_argument(
+        "--cost-config",
+        help="Versioned cost pricing JSON path",
+    )
 
     graph_resume_parser = graph_sub.add_parser(
         "resume", help="Resume a failed graph from its checkpoint"
@@ -731,6 +772,14 @@ def main() -> None:
         action="append",
         default=[],
         help="Require approval for a tool danger level, repeatable: dangerous,network",
+    )
+    graph_resume_parser.add_argument(
+        "--model-routing",
+        help="Versioned model routing JSON path",
+    )
+    graph_resume_parser.add_argument(
+        "--cost-config",
+        help="Versioned cost pricing JSON path",
     )
 
     graph_doctor_parser = graph_sub.add_parser(
@@ -788,6 +837,14 @@ def main() -> None:
         type=int,
         default=0,
         help="Skip the first N cases",
+    )
+    graph_eval_run_parser.add_argument(
+        "--model-routing",
+        help="Versioned model routing JSON path",
+    )
+    graph_eval_run_parser.add_argument(
+        "--cost-config",
+        help="Versioned cost pricing JSON path",
     )
 
     graph_eval_report_parser = graph_eval_sub.add_parser(
@@ -1007,6 +1064,8 @@ def main() -> None:
                         inputs=inputs,
                         workspace=Path(args.workspace).resolve(),
                         require_approval=args.require_approval,
+                        model_routing=args.model_routing,
+                        cost_config=args.cost_config,
                     )
                 )
             except (FileNotFoundError, KeyError, ValueError) as exc:
@@ -1019,6 +1078,8 @@ def main() -> None:
                         run_id=args.run_id,
                         workspace=Path(args.workspace).resolve(),
                         require_approval=args.require_approval,
+                        model_routing=args.model_routing,
+                        cost_config=args.cost_config,
                     )
                 )
             except (FileNotFoundError, KeyError, ValueError) as exc:
@@ -1051,6 +1112,8 @@ def main() -> None:
                             reports_dir=Path(args.reports_dir).resolve(),
                             limit=args.limit,
                             offset=args.offset,
+                            model_routing=args.model_routing,
+                            cost_config=args.cost_config,
                         )
                     )
                 except (FileNotFoundError, KeyError, ValueError) as exc:

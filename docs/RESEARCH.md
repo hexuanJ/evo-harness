@@ -73,3 +73,9 @@ The first two gaps above are now implemented in v0.10:
 
 The remaining strongest internship differentiators are model routing, versioned
 cost config, signed approval persistence and a candidate patch promotion gate.
+
+## 2026-11-02 routing update
+
+Model routing and versioned cost config are implemented in v0.11. The next
+strongest gaps are signed approval persistence, shadow routing/A-B promotion and
+candidate patch promotion.
