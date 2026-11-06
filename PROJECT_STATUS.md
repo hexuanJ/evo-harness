@@ -418,3 +418,45 @@ python3 scripts/check_env.py
   graph eval run.
 - Added graph show display for `model_role`.
 - Tests increased from 73 to 76.
+
+## v0.14 Education Benchmark Loop
+
+- Added `EduHarness-Bench` with 12 material-grounded education cases:
+  - 8 concept explanation cases;
+  - 4 quiz generation cases;
+  - topics include photosynthesis, cells, ecosystem, states of matter and
+    fractions;
+  - audiences include upper-primary and junior-high students.
+- Added education-specific hard metrics:
+  - `grounded_terms`;
+  - `required_terms`;
+  - `forbidden_terms`;
+  - `required_patterns`;
+  - section-scoped `pattern_count`;
+  - `max_chars`;
+  - benchmark tags.
+- Added four teaching-material corpora beyond photosynthesis.
+- Added `scripts/run_edu_benchmark.sh`.
+- Added section-aware Markdown metric extraction.
+- Added graph structured-output cardinality checks:
+  - planner arrays now enforce exact/min/max item counts;
+  - arrays cannot silently produce 2 misconceptions when 2 are required and the
+    model returns 3.
+- Added `focus_terms` graph input contract:
+  - benchmark or lesson plan declares terms that must remain verbatim;
+  - explanation planner emits `essential_terms`;
+  - quiz planner emits `covered_terms`;
+  - writer receives those terms explicitly.
+- Fixed `graph eval run --offset`: `GraphEvalRunner.run_graph` was discarding
+  the CLI offset by reloading all cases.
+- Added an eval-driven improvement loop:
+  - initial run: 7/12 cases, 179/188 checks;
+  - final run: 12/12 cases, 188/188 checks;
+  - total tokens increased from 33,951 to 40,833 as the cost of stronger
+    grounding/structure requirements.
+- Tests increased from 76 to 82.
+- Added benchmark aggregator:
+  - combine multiple graph eval report globs;
+  - group by domain/topic/audience/task;
+  - aggregate model usage and failed checks;
+  - persist JSON/Markdown benchmark summary.

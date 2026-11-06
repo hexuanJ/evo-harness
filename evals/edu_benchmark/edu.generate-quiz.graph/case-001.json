@@ -1,0 +1,78 @@
+{
+  "case_id": "edu-bench-quiz-photosynthesis",
+  "graph_id": "edu.generate-quiz.graph",
+  "inputs": {
+    "topic": "光合作用",
+    "audience": "初中生",
+    "question_count": 3,
+    "material_path": "edu/materials/photosynthesis.md",
+    "output_path": "output/edu/bench/quiz-photosynthesis.md",
+    "focus_terms": [
+      "光能",
+      "二氧化碳",
+      "水",
+      "氧气"
+    ]
+  },
+  "expected_nodes": [
+    "read_material",
+    "quiz_planner",
+    "quiz_writer",
+    "write_quiz"
+  ],
+  "require_material_read": true,
+  "material_path": "edu/materials/photosynthesis.md",
+  "required_output_keys": {
+    "quiz_planner": [
+      "questions"
+    ],
+    "quiz_writer": [
+      "text"
+    ],
+    "write_quiz": [
+      "output_path",
+      "bytes"
+    ]
+  },
+  "required_list_lengths": {
+    "quiz_planner.questions": 3
+  },
+  "section_source_node": "quiz_writer",
+  "required_sections": [
+    "题目",
+    "答案",
+    "解析"
+  ],
+  "min_chars": 350,
+  "max_chars": 900,
+  "grounded_terms": [
+    "光能",
+    "二氧化碳",
+    "水",
+    "氧气"
+  ],
+  "required_terms": [
+    "光合作用"
+  ],
+  "required_patterns": [
+    "## 题目",
+    "## 答案",
+    "## 解析"
+  ],
+  "required_pattern_counts": [
+    {
+      "name": "questions",
+      "pattern": "[1-9][0-9]*[.、]",
+      "equals": 3,
+      "section": "题目"
+    }
+  ],
+  "expected_output_path": "output/edu/bench/quiz-photosynthesis.md",
+  "forbid_file_writes": true,
+  "tags": {
+    "domain": "biology",
+    "topic": "photosynthesis",
+    "audience": "初中生",
+    "task": "quiz"
+  }
+}

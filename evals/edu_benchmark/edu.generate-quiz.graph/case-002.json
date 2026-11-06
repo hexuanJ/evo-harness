@@ -1,0 +1,76 @@
+{
+  "case_id": "edu-bench-quiz-cells",
+  "graph_id": "edu.generate-quiz.graph",
+  "inputs": {
+    "topic": "细胞",
+    "audience": "初中生",
+    "question_count": 2,
+    "material_path": "edu/materials/cells.md",
+    "output_path": "output/edu/bench/quiz-cells.md",
+    "focus_terms": [
+      "细胞膜",
+      "细胞质",
+      "细胞核"
+    ]
+  },
+  "expected_nodes": [
+    "read_material",
+    "quiz_planner",
+    "quiz_writer",
+    "write_quiz"
+  ],
+  "require_material_read": true,
+  "material_path": "edu/materials/cells.md",
+  "required_output_keys": {
+    "quiz_planner": [
+      "questions"
+    ],
+    "quiz_writer": [
+      "text"
+    ],
+    "write_quiz": [
+      "output_path",
+      "bytes"
+    ]
+  },
+  "required_list_lengths": {
+    "quiz_planner.questions": 2
+  },
+  "section_source_node": "quiz_writer",
+  "required_sections": [
+    "题目",
+    "答案",
+    "解析"
+  ],
+  "min_chars": 250,
+  "max_chars": 800,
+  "grounded_terms": [
+    "细胞膜",
+    "细胞质",
+    "细胞核"
+  ],
+  "required_terms": [
+    "细胞"
+  ],
+  "required_patterns": [
+    "## 题目",
+    "## 答案",
+    "## 解析"
+  ],
+  "required_pattern_counts": [
+    {
+      "name": "questions",
+      "pattern": "[1-9][0-9]*[.、]",
+      "equals": 2,
+      "section": "题目"
+    }
+  ],
+  "expected_output_path": "output/edu/bench/quiz-cells.md",
+  "forbid_file_writes": true,
+  "tags": {
+    "domain": "biology",
+    "topic": "cells",
+    "audience": "初中生",
+    "task": "quiz"
+  }
+}

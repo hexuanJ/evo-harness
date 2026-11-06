@@ -2,6 +2,8 @@ import asyncio
 import json
 from pathlib import Path
 
+import pytest
+
 from evo_harness.events import JsonlEventStore
 from evo_harness.graph import (
     END,
@@ -11,6 +13,7 @@ from evo_harness.graph import (
     GraphRunner,
     GraphState,
     extract_json_object,
+    validate_against_schema,
 )
 from evo_harness.policy import default_policy
 from evo_harness.tools import default_registry
@@ -112,6 +115,33 @@ def build_graph() -> GraphDefinition:
 def test_extract_json_object_supports_plain_and_fenced_json():
     assert extract_json_object('{"a": 1}') == {"a": 1}
     assert extract_json_object('```json\n{"a": 1}\n```') == {"a": 1}
+
+
+def test_validate_against_schema_enforces_array_cardinality():
+    schema = {
+        "type": "object",
+        "required": ["misconceptions"],
+        "properties": {
+            "misconceptions": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+            },
+        },
+    }
+    validate_against_schema(
+        {"misconceptions": ["one", "two"]},
+        schema,
+        "planner",
+    )
+    with pytest.raises(ValueError, match="at least 2 items"):
+        validate_against_schema({"misconceptions": ["one"]}, schema, "planner")
+    with pytest.raises(ValueError, match="at most 2 items"):
+        validate_against_schema(
+            {"misconceptions": ["one", "two", "three"]},
+            schema,
+            "planner",
+        )
 
 
 def test_graph_runner_executes_tool_and_llm_nodes(tmp_path: Path):

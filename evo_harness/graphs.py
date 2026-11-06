@@ -31,14 +31,19 @@ Rules:
 1. Use only the supplied material for facts.
 2. Mark analogies as analogies.
 3. Adapt terminology to the requested audience.
-4. Return only a JSON object.
-5. Do not add markdown fences or explanations.
+4. Include every focus term verbatim in essential_terms.
+5. Preserve source terminology necessary for conceptual accuracy; you may add a
+   simple explanation, but do not replace the term entirely.
+6. Return only a JSON object.
+7. Do not add markdown fences or explanations.
 """,
         task_template="""材料：
 {read_material[material]}
 
 受众：{audience}
 概念：{concept}
+课程重点术语：
+{focus_terms}
 
 请返回 JSON，字段如下：
 {{
@@ -46,7 +51,8 @@ Rules:
   "analogy": "一个生活化类比，并说明这是类比",
   "key_points": ["三个关键点"],
   "misconceptions": ["两个常见误解"],
-  "questions": ["三个自测问题"]
+  "questions": ["三个自测问题"],
+  "essential_terms": ["三到六个必须逐字保留的材料术语，必须包含所有课程重点术语"]
 }}
 """,
         structured_output=True,
@@ -59,13 +65,31 @@ Rules:
                 "key_points",
                 "misconceptions",
                 "questions",
+                "essential_terms",
             ],
             "properties": {
                 "definition": {"type": "string"},
                 "analogy": {"type": "string"},
-                "key_points": {"type": "array"},
-                "misconceptions": {"type": "array"},
-                "questions": {"type": "array"},
+                "key_points": {
+                    "type": "array",
+                    "minItems": 3,
+                    "maxItems": 3,
+                },
+                "misconceptions": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                },
+                "questions": {
+                    "type": "array",
+                    "minItems": 3,
+                    "maxItems": 3,
+                },
+                "essential_terms": {
+                    "type": "array",
+                    "minItems": 3,
+                    "maxItems": 6,
+                },
             },
         },
         retries=2,
@@ -85,6 +109,8 @@ Rules:
 5. Write complete explanations; the final Markdown must be at least 300
    characters while remaining grounded in the plan.
 6. Be concise and classroom-ready. Do not pad sentences to increase length.
+7. Preserve essential source terms. You may simplify around them, but do not
+   paraphrase them away.
 """,
         task_template="""请把以下教学计划写成 Markdown。
 
@@ -97,6 +123,9 @@ Rules:
 {concept_planner[key_points]}
 {concept_planner[misconceptions]}
 {concept_planner[questions]}
+
+必须逐字保留的材料术语：
+{concept_planner[essential_terms]}
 
 必须使用这些章节标题：
 ## 核心定义
@@ -140,6 +169,11 @@ Rules:
                     "type": "string",
                     "default": "edu/materials/photosynthesis.md",
                 },
+                "focus_terms": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "default": [],
+                },
             },
             "required": ["concept", "audience"],
         },
@@ -180,7 +214,9 @@ Rules:
 2. Every question must be answerable from the material.
 3. Every answer must include a short explanation.
 4. Include conceptual, application, and misconception-analysis questions.
-5. Return only a JSON object.
+5. Cover the material's central concepts; do not choose only peripheral facts.
+6. Include every focus term verbatim in covered_terms.
+7. Return only a JSON object.
 """,
         task_template="""教学材料：
 {read_material[material]}
@@ -188,6 +224,8 @@ Rules:
 受众：{audience}
 主题：{topic}
 题目数量：{question_count}
+课程重点术语：
+{focus_terms}
 
 请返回 JSON：
 {{
@@ -198,16 +236,22 @@ Rules:
       "answer": "答案",
       "explanation": "简短解析"
     }}
-  ]
+  ],
+  "covered_terms": ["三到六个本套题必须逐字覆盖的材料术语，必须包含所有课程重点术语"]
 }}
 """,
         structured_output=True,
         model_role="planner",
         output_schema={
             "type": "object",
-            "required": ["questions"],
+            "required": ["questions", "covered_terms"],
             "properties": {
                 "questions": {"type": "array"},
+                "covered_terms": {
+                    "type": "array",
+                    "minItems": 3,
+                    "maxItems": 6,
+                },
             },
         },
         retries=2,
@@ -227,6 +271,12 @@ Rules:
 4. Do not add unsupported facts.
 5. Write substantive explanations; the full worksheet must be at least 350
    characters while staying grounded in the plan.
+6. Produce exactly as many numbered questions as the plan contains.
+7. In the 题目 section, number only questions; do not add non-question numbered
+   items there.
+8. Across questions, answers and explanations, explicitly preserve the
+   material's central terms rather than paraphrasing them away.
+9. Be concise and classroom-ready.
 """,
         task_template="""请把练习题计划写成 Markdown 工作表。
 
@@ -235,6 +285,9 @@ Rules:
 
 计划：
 {quiz_planner[questions]}
+
+必须逐字覆盖的材料术语：
+{quiz_planner[covered_terms]}
 
 必须包含章节：
 ## 题目
@@ -296,6 +349,11 @@ Rules:
                 "material_path": {
                     "type": "string",
                     "default": "edu/materials/photosynthesis.md",
+                },
+                "focus_terms": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "default": [],
                 },
                 "output_path": {
                     "type": "string",

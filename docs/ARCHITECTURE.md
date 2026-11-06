@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.13
+# EvoHarness Architecture v0.14
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -22,6 +22,8 @@ EvoHarness is a small, auditable agent runtime.
     conservative promotion decisions.
 12. Promotion Plane: append-only routing history, atomic active pointer,
     named approval metadata, semantic hash guards and rollback snapshots.
+13. Education Benchmark Plane: material-grounded cases, pedagogical hard checks,
+    tag slices and combined cost/quality reports.
 
 ## Current loop
 

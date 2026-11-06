@@ -1,4 +1,4 @@
-# EvoHarness v0.13
+# EvoHarness v0.14
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -170,6 +170,55 @@ evo-harness graph routing rollback \
 ```
 
 详细规则见 `docs/PROMOTION_GATE.md`。
+
+## v0.14 教育 Benchmark
+
+新增 `EduHarness-Bench`，不使用通用 QA 作为主指标：
+
+```bash
+bash scripts/run_edu_benchmark.sh
+```
+
+聚合 benchmark 报告：
+
+```bash
+python scripts/edu_benchmark_report.py \
+  '.evo/edu_benchmark/latest/explain/*.json' \
+  '.evo/edu_benchmark/latest/quiz/*.json' \
+  --output-dir .evo/edu_benchmark/summaries
+```
+
+12 个案例覆盖：
+
+```text
+光合作用 / 细胞 / 生态系统 / 物质三态变化 / 分数
+小学高年级 / 初中生
+概念讲解 / 练习题生成
+```
+
+教育指标包括：
+
+```text
+grounded_terms
+required_terms
+forbidden_terms
+required_sections
+question count by section
+min/max chars
+safe write
+output existence
+```
+
+最新结果：
+
+```text
+12/12 passed
+188/188 hard checks
+40,833 tokens
+average duration 13.72s
+```
+
+失败修复过程见 `docs/EDU_BENCHMARK.md`。
 
 ## v0.9 生产化能力
 

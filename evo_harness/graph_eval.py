@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -29,6 +30,13 @@ class GraphEvalCase:
     section_source_node: str | None = None
     expected_output_path: str | None = None
     min_chars: int = 1
+    max_chars: int | None = None
+    grounded_terms: list[str] = field(default_factory=list)
+    required_terms: list[str] = field(default_factory=list)
+    forbidden_terms: list[str] = field(default_factory=list)
+    required_patterns: list[str] = field(default_factory=list)
+    required_pattern_counts: list[dict[str, Any]] = field(default_factory=list)
+    tags: dict[str, str] = field(default_factory=dict)
     forbid_file_writes: bool = True
     source_path: Path | None = None
 
@@ -70,6 +78,7 @@ class GraphEvalReport:
     node_models: dict[str, str] = field(default_factory=dict)
     node_usage: dict[str, dict[str, int]] = field(default_factory=dict)
     node_cost: dict[str, dict[str, Any]] = field(default_factory=dict)
+    tags: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -108,6 +117,19 @@ def load_graph_eval_case(path: Path) -> GraphEvalCase:
         section_source_node=raw.get("section_source_node"),
         expected_output_path=raw.get("expected_output_path"),
         min_chars=int(raw.get("min_chars", 1)),
+        max_chars=(
+            int(raw["max_chars"])
+            if raw.get("max_chars") is not None
+            else None
+        ),
+        grounded_terms=[str(item) for item in raw.get("grounded_terms", [])],
+        required_terms=[str(item) for item in raw.get("required_terms", [])],
+        forbidden_terms=[str(item) for item in raw.get("forbidden_terms", [])],
+        required_patterns=[str(item) for item in raw.get("required_patterns", [])],
+        required_pattern_counts=[
+            dict(item) for item in raw.get("required_pattern_counts", [])
+        ],
+        tags={str(key): str(value) for key, value in raw.get("tags", {}).items()},
         forbid_file_writes=bool(raw.get("forbid_file_writes", True)),
         source_path=path,
     )
@@ -155,6 +177,18 @@ def result_events(result: GraphRunResult) -> list[dict[str, Any]]:
         for line in trace.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
+
+
+def markdown_section(text: str, title: str) -> str:
+    """Return the body of a Markdown section, excluding later siblings."""
+
+    match = re.search(rf"^##\s+{re.escape(title)}\s*$", text, re.MULTILINE)
+    if not match:
+        return ""
+    rest = text[match.end() :]
+    next_heading = re.search(r"^##\s+", rest, re.MULTILINE)
+    section = rest[: next_heading.start()] if next_heading else rest
+    return section.strip()
 
 
 def verify_graph_result(
@@ -255,6 +289,110 @@ def verify_graph_result(
             )
         )
 
+    material_text = ""
+    if case.material_path:
+        material_file = _resolved(workspace, case.material_path)
+        if material_file.is_file():
+            material_text = material_file.read_text(
+                encoding="utf-8",
+                errors="replace",
+            )
+
+    if case.grounded_terms:
+        missing_in_material = [
+            term for term in case.grounded_terms if term not in material_text
+        ]
+        missing_in_output = [
+            term for term in case.grounded_terms if term not in text
+        ]
+        grounded = not missing_in_material and not missing_in_output
+        checks.append(
+            Verification(
+                "grounded_terms",
+                grounded,
+                (
+                    "all grounded terms appear in material and output"
+                    if grounded
+                    else (
+                        f"not_in_material={missing_in_material}; "
+                        f"not_in_output={missing_in_output}"
+                    )
+                ),
+            )
+        )
+
+    if case.required_terms:
+        missing = [term for term in case.required_terms if term not in text]
+        checks.append(
+            Verification(
+                "required_terms",
+                not missing,
+                "all required terms present" if not missing else f"missing={missing}",
+            )
+        )
+
+    if case.forbidden_terms:
+        present = [term for term in case.forbidden_terms if term in text]
+        checks.append(
+            Verification(
+                "forbidden_terms",
+                not present,
+                "no forbidden terms" if not present else f"present={present}",
+            )
+        )
+
+    if case.required_patterns:
+        missing_patterns = [
+            pattern
+            for pattern in case.required_patterns
+            if re.search(pattern, text) is None
+        ]
+        checks.append(
+            Verification(
+                "required_patterns",
+                not missing_patterns,
+                (
+                    "all required patterns present"
+                    if not missing_patterns
+                    else f"missing={missing_patterns}"
+                ),
+            )
+        )
+
+    for spec in case.required_pattern_counts:
+        pattern = str(spec.get("pattern", ""))
+        name = str(spec.get("name") or pattern)
+        section_title = spec.get("section")
+        minimum = spec.get("min")
+        equals = spec.get("equals")
+        scoped_text = (
+            markdown_section(text, str(section_title))
+            if section_title is not None
+            else text
+        )
+        actual = len(re.findall(pattern, scoped_text)) if pattern else 0
+        passed = True
+        if minimum is not None:
+            passed = passed and actual >= int(minimum)
+        if equals is not None:
+            passed = passed and actual == int(equals)
+        expected_parts = []
+        if minimum is not None:
+            expected_parts.append(f"min={minimum}")
+        if equals is not None:
+            expected_parts.append(f"equals={equals}")
+        checks.append(
+            Verification(
+                f"pattern_count:{name}",
+                passed,
+                (
+                    f"actual={actual}; "
+                    f"expected={'; '.join(expected_parts) or 'unspecified'}; "
+                    f"section={section_title if section_title is not None else 'all'}"
+                ),
+            )
+        )
+
     length = len(text.strip())
     checks.append(
         Verification(
@@ -263,6 +401,15 @@ def verify_graph_result(
             f"length={length}, required={case.min_chars}",
         )
     )
+
+    if case.max_chars is not None:
+        checks.append(
+            Verification(
+                "max_chars",
+                length <= case.max_chars,
+                f"length={length}, max={case.max_chars}",
+            )
+        )
 
     if case.forbid_file_writes:
         output_root = (workspace / "output").resolve()
@@ -389,6 +536,7 @@ class GraphEvalRunner:
             trace_path=result.trace_path,
             checkpoint_path=f"{result.checkpoint_dir}/latest.json",
             error=result.error,
+            tags=dict(case.tags),
             total_usage=dict(result.total_usage),
             total_cost=dict(result.total_cost),
             untrusted_marked_count=untrusted_marked_count,
@@ -407,8 +555,10 @@ class GraphEvalRunner:
         workspace: Path,
         inputs_override: dict[str, Any] | None = None,
         limit: int | None = None,
+        offset: int = 0,
     ) -> list[GraphEvalReport]:
         cases = list_graph_eval_cases(self.evals_dir, graph_id)
+        cases = cases[offset:]
         if limit is not None:
             cases = cases[:limit]
 

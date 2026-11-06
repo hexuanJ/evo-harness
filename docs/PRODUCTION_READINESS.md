@@ -18,6 +18,7 @@
 | Model routing | Single model | Versioned role-based routing with per-node observability |
 | Routing decision | Intuition | Paired A/B with quality-first promotion gate |
 | Promotion | Manual file edit | Named approver, append-only history, active pointer and rollback |
+| Education quality | Generic QA only | Material-grounded benchmark with structure, terms, audience and safety checks |
 
 ## New event contract
 
@@ -57,7 +58,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.13 result: **76 passed**.
+v0.14 result: **81 passed**.
 
 Additional real-model regression after the changes:
 
@@ -76,6 +77,7 @@ Additional real-model regression after the changes:
 | Strong-planner A/B | rejected: same quality, +1,698 tokens and +17.84s avg duration |
 | Concise-temp0 A/B | candidate for human review: same quality, -233 tokens, -0.46s avg duration |
 | Promotion store tests | promote, hash guard, rollback and audit history covered |
+| EduHarness-Bench v0.14 | 12/12 cases; 188/188 hard checks |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly
@@ -108,3 +110,7 @@ score improvement.
    yet part of the promotion gate.
 5. **Shadow routing**  
    Paired eval A/B is implemented. Production shadow traffic is not.
+6. **Education cost/quality frontier**  
+   The final benchmark improved quality from 7/12 to 12/12 but increased tokens
+   from 33,951 to 40,833. The next optimization must reduce retries/completion
+   length without weakening grounded-term checks.

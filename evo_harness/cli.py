@@ -537,6 +537,7 @@ async def async_graph_eval_run(
         workspace,
         inputs_override=inputs,
         limit=limit,
+        offset=offset,
     )
     print_graph_eval_reports(reports)
 

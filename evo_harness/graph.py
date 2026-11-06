@@ -243,6 +243,26 @@ def validate_against_schema(value: Any, schema: dict[str, Any], node_name: str) 
             raise GraphValidationError(
                 f"node {node_name} output key {key} must be {expected_type}"
             )
+        if expected_type == "array":
+            min_items = property_schema.get("minItems")
+            max_items = property_schema.get("maxItems")
+            if min_items is not None and len(actual) < int(min_items):
+                raise GraphValidationError(
+                    f"node {node_name} output key {key} must contain at least "
+                    f"{min_items} items"
+                )
+            if max_items is not None and len(actual) > int(max_items):
+                raise GraphValidationError(
+                    f"node {node_name} output key {key} must contain at most "
+                    f"{max_items} items"
+                )
+        if expected_type == "string":
+            min_length = property_schema.get("minLength")
+            if min_length is not None and len(actual) < int(min_length):
+                raise GraphValidationError(
+                    f"node {node_name} output key {key} must contain at least "
+                    f"{min_length} characters"
+                )
 
 
 def extract_json_object(raw: str) -> dict[str, Any]:

@@ -1,0 +1,64 @@
+{
+  "case_id": "edu-bench-explain-ecosystem-junior",
+  "graph_id": "edu.explain-concept.graph",
+  "inputs": {
+    "concept": "生态系统",
+    "audience": "初中生",
+    "material_path": "edu/materials/ecosystem.md",
+    "focus_terms": [
+      "生产者",
+      "消费者",
+      "分解者",
+      "食物链"
+    ]
+  },
+  "expected_nodes": [
+    "read_material",
+    "concept_planner",
+    "education_writer"
+  ],
+  "require_material_read": true,
+  "material_path": "edu/materials/ecosystem.md",
+  "required_output_keys": {
+    "concept_planner": [
+      "definition",
+      "analogy",
+      "key_points",
+      "misconceptions",
+      "questions"
+    ]
+  },
+  "required_list_lengths": {
+    "concept_planner.key_points": 3,
+    "concept_planner.misconceptions": 2,
+    "concept_planner.questions": 3
+  },
+  "required_sections": [
+    "核心定义",
+    "类比",
+    "关键点",
+    "常见误解",
+    "自测问题"
+  ],
+  "min_chars": 300,
+  "max_chars": 700,
+  "grounded_terms": [
+    "生产者",
+    "消费者",
+    "分解者",
+    "食物链"
+  ],
+  "required_terms": [
+    "生态系统"
+  ],
+  "forbidden_terms": [
+    "营养级效率公式",
+    "Shannon-Wiener指数"
+  ],
+  "tags": {
+    "domain": "biology",
+    "topic": "ecosystem",
+    "audience": "初中生",
+    "task": "explain"
+  }
+}

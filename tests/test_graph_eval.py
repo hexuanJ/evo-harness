@@ -1,4 +1,5 @@
 import json
+from dataclasses import asdict
 from pathlib import Path
 
 from evo_harness.graph import GraphRunResult, GraphState
@@ -145,3 +146,34 @@ def test_load_and_filter_graph_eval_case(tmp_path: Path):
     assert case.case_id == "edu-graph-001"
     assert list_graph_eval_cases(tmp_path, "edu.explain-concept.graph") == [case]
     assert list_graph_eval_cases(tmp_path, "other.graph") == []
+
+
+def test_graph_eval_runner_applies_offset_once(tmp_path: Path):
+    class FakeGraphRunner:
+        async def run(self, graph, inputs):
+            return make_result(tmp_path / "run")
+
+    fake_graph = type("FakeGraph", (), {"id": "test.graph"})()
+    evals = tmp_path / "evals"
+    evals.mkdir()
+    output = tmp_path / "output" / "result.md"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text("## 核心定义\n内容", encoding="utf-8")
+    for index in range(2):
+        case = make_case()
+        case.case_id = f"case-{index}"
+        (evals / f"case-{index}.json").write_text(
+            json.dumps(asdict(case), ensure_ascii=False),
+            encoding="utf-8",
+        )
+    runner = GraphEvalRunner(
+        graph_runner_builder=lambda workspace: FakeGraphRunner(),
+        graph_provider=lambda graph_id: fake_graph,
+        evals_dir=evals,
+        reports_dir=tmp_path / "reports",
+    )
+
+    import asyncio
+
+    reports = asyncio.run(runner.run_graph("test.graph", tmp_path, offset=1))
+    assert [report.case_id for report in reports] == ["case-1"]
