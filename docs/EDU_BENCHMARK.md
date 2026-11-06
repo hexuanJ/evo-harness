@@ -87,8 +87,9 @@ Later run progression:
 |---|---:|---:|---|
 | initial | 7/12 | 179/188 | verifier counted answer-section numbers as questions |
 | section + prompt fix | 8/12 | 183/188 | question-count defect fixed; terminology drift remained |
-| essential-term contract | 11/12 | 187/188 | one case omitted compact term `三态` |
-| focus-term contract | 12/12 | 188/188 | terms are an explicit graph input contract |
+| essential-term contract | 10/12 | 185/188 | fraction explanation and states quiz omitted required terms |
+| focus-term contract | 11/12 | 187/188 | fraction fixed; states omitted compact term `三态` |
+| focus + corrected case | 12/12 | 188/188 | `三态` added to the lesson focus contract |
 
 Quality improvement was not free: total tokens increased from 33,951 to
 40,833 and average duration increased from 11.94s to 13.72s.  That tradeoff is
