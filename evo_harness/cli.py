@@ -40,6 +40,7 @@ from .loop import AgentLoop
 from .model import OpenAICompatibleModel
 from .policy import default_policy
 from .promotion import RoutingPromotionStore
+from .rag import BM25RagSearch, RagIndex, ingest_directory
 from .routing_experiment import (
     RoutingExperiment,
     RoutingVariant,
@@ -47,6 +48,13 @@ from .routing_experiment import (
     save_routing_experiment,
 )
 from .router import ModelRouter
+from .rsi import (
+    RSIProposalStore,
+    RSIRunner,
+    propose_patches,
+    render_rsi_report,
+    save_rsi_report,
+)
 from .skills import SkillRegistry
 from .tools import default_registry
 
@@ -684,6 +692,135 @@ def routing_promotion_rollback(
     print(json.dumps(active.to_dict(), ensure_ascii=False, indent=2, default=str))
 
 
+def rag_ingest(
+    corpus_dir: Path,
+    index_path: Path,
+    max_chars: int,
+) -> None:
+    index, saved_path = ingest_directory(
+        corpus_dir,
+        index_path=index_path,
+        max_chars=max_chars,
+    )
+    print("=== RAG Index Built ===")
+    print(f"Chunks: {len(index.chunks)}")
+    print(f"Index: {saved_path}")
+
+
+def rag_search_cli(
+    query: str,
+    index_path: Path,
+    top_k: int,
+    filters_json: str | None,
+    evidence_only: bool,
+) -> None:
+    filters = json.loads(filters_json) if filters_json else {}
+    index = RagIndex.load(index_path)
+    results = BM25RagSearch(index).search(query, top_k=top_k, filters=filters)
+    from .rag import build_evidence_pack
+
+    if evidence_only:
+        print(build_evidence_pack(query, results))
+        return
+    print(json.dumps(results, ensure_ascii=False, indent=2))
+
+
+def load_report_patterns(patterns: list[str]) -> list[dict[str, Any]]:
+    import glob
+
+    rows: list[dict[str, Any]] = []
+    seen: set[Path] = set()
+    for pattern in patterns:
+        for raw_path in sorted(glob.glob(pattern)):
+            path = Path(raw_path).resolve()
+            if path in seen:
+                continue
+            seen.add(path)
+            value = json.loads(path.read_text(encoding="utf-8"))
+            if "case_id" in value:
+                rows.append(value)
+    if not rows:
+        raise ValueError(f"no graph eval reports matched: {patterns}")
+    return rows
+
+
+def rsi_propose(
+    report_patterns: list[str],
+    promotions_root: Path,
+) -> None:
+    rows = load_report_patterns(report_patterns)
+    proposals = propose_patches(rows)
+    store = RSIProposalStore(promotions_root)
+    store.append_proposals(proposals)
+    print(f"=== RSI Proposals: {len(proposals)} ===")
+    print(json.dumps([item.to_dict() for item in proposals], ensure_ascii=False, indent=2))
+
+
+async def async_rsi_run(
+    *,
+    graph_id: str,
+    workspace: Path,
+    evals_dir: Path,
+    report_patterns: list[str],
+    experiment_root: Path,
+    promotions_root: Path,
+    model_routing: Path | str | None,
+    cost_config: Path | str | None,
+) -> None:
+    cases = list_graph_eval_cases(evals_dir, graph_id)
+    baseline_rows = load_report_patterns(report_patterns)
+    runner = GraphEvalRunner(
+        graph_runner_builder=lambda case_workspace: build_graph_runner(
+            case_workspace,
+            model_routing=model_routing,
+            cost_config=cost_config,
+        ),
+        graph_provider=get_builtin_graph,
+        evals_dir=evals_dir,
+        reports_dir=experiment_root / "graph_eval_reports",
+    )
+    rsi_runner = RSIRunner(
+        baseline_reports=baseline_rows,
+        eval_cases=cases,
+        graph_eval_runner=runner,
+        source_workspace=workspace,
+        experiment_root=experiment_root,
+        proposal_store=RSIProposalStore(promotions_root),
+    )
+    report = await rsi_runner.run()
+    saved_json, saved_md = save_rsi_report(report, experiment_root)
+    print(render_rsi_report(report))
+    print(f"JSON report: {saved_json}")
+    print(f"Markdown report: {saved_md}")
+
+
+def rsi_status(promotions_root: Path) -> None:
+    store = RSIProposalStore(promotions_root)
+    print("=== Proposals ===")
+    print(json.dumps(store.proposals(), ensure_ascii=False, indent=2, default=str))
+    print("\n=== Approvals ===")
+    print(json.dumps(store.approvals(), ensure_ascii=False, indent=2, default=str))
+
+
+def rsi_approve(
+    proposal_id: str,
+    approver: str,
+    reason: str,
+    promotions_root: Path,
+    confirm: bool,
+) -> None:
+    store = RSIProposalStore(promotions_root)
+    proposal, approval = store.approve(
+        proposal_id,
+        approver=approver,
+        reason=reason,
+        confirm=confirm,
+    )
+    print("=== RSI Proposal Approved ===")
+    print(json.dumps(proposal, ensure_ascii=False, indent=2, default=str))
+    print(json.dumps(approval.to_dict(), ensure_ascii=False, indent=2))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="evo-harness")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -889,6 +1026,120 @@ def main() -> None:
         "--reports-dir",
         default=".evo/benchmarks/hotpotqa",
         help="Benchmark reports directory",
+    )
+
+    rag_parser = sub.add_parser("rag", help="Build and search local material indexes")
+    rag_sub = rag_parser.add_subparsers(dest="rag_command", required=True)
+    rag_ingest_parser = rag_sub.add_parser(
+        "ingest", help="Ingest Markdown/TXT teaching materials into a searchable index"
+    )
+    rag_ingest_parser.add_argument(
+        "--corpus-dir",
+        default="./workspace/edu/materials",
+    )
+    rag_ingest_parser.add_argument(
+        "--index-path",
+        default="./workspace/.evo/rag_index.json",
+    )
+    rag_ingest_parser.add_argument(
+        "--max-chars",
+        type=int,
+        default=1200,
+    )
+    rag_search_parser = rag_sub.add_parser(
+        "search",
+        help="Search a material index and show citations",
+    )
+    rag_search_parser.add_argument("query")
+    rag_search_parser.add_argument(
+        "--index-path",
+        default="./workspace/.evo/rag_index.json",
+    )
+    rag_search_parser.add_argument(
+        "--top-k",
+        type=int,
+        default=4,
+    )
+    rag_search_parser.add_argument(
+        "--filters",
+        help="JSON object of exact metadata filters",
+    )
+    rag_search_parser.add_argument(
+        "--evidence-only",
+        action="store_true",
+    )
+
+    rsi_parser = sub.add_parser(
+        "rsi",
+        help="Generate, evaluate and approve safe improvement candidates",
+    )
+    rsi_sub = rsi_parser.add_subparsers(dest="rsi_command", required=True)
+    rsi_propose_parser = rsi_sub.add_parser(
+        "propose",
+        help="Create candidate focus-term patches from failed eval reports",
+    )
+    rsi_propose_parser.add_argument(
+        "report_patterns",
+        nargs="+",
+        help="Glob pattern(s) for baseline graph eval JSON reports",
+    )
+    rsi_propose_parser.add_argument(
+        "--store-root",
+        default="./.evo/rsi",
+    )
+    rsi_run_parser = rsi_sub.add_parser(
+        "run",
+        help="Run isolated candidate evaluations against failed baseline reports",
+    )
+    rsi_run_parser.add_argument("--graph", required=True)
+    rsi_run_parser.add_argument(
+        "report_patterns",
+        nargs="+",
+    )
+    rsi_run_parser.add_argument(
+        "--workspace",
+        default="./workspace",
+    )
+    rsi_run_parser.add_argument(
+        "--evals-dir",
+        default="./evals/graphs",
+    )
+    rsi_run_parser.add_argument(
+        "--experiment-root",
+        default="./.evo/rsi_experiments",
+    )
+    rsi_run_parser.add_argument(
+        "--store-root",
+        default="./.evo/rsi",
+    )
+    rsi_run_parser.add_argument(
+        "--model-routing",
+    )
+    rsi_run_parser.add_argument(
+        "--cost-config",
+    )
+    rsi_status_parser = rsi_sub.add_parser(
+        "status",
+        help="Show RSI proposals and approvals",
+    )
+    rsi_status_parser.add_argument(
+        "--store-root",
+        default="./.evo/rsi",
+    )
+    rsi_approve_parser = rsi_sub.add_parser(
+        "approve",
+        help="Approve a candidate that has passed isolated evaluation",
+    )
+    rsi_approve_parser.add_argument("proposal_id")
+    rsi_approve_parser.add_argument("--approver", required=True)
+    rsi_approve_parser.add_argument("--reason", required=True)
+    rsi_approve_parser.add_argument(
+        "--store-root",
+        default="./.evo/rsi",
+    )
+    rsi_approve_parser.add_argument(
+        "--confirm",
+        action="store_true",
     )
 
     graph_parser = sub.add_parser("graph", help="Run explicit business graphs")
@@ -1334,6 +1585,55 @@ def main() -> None:
                 baseline_found[0], treatment_found[0]
             )
             print(json.dumps(comparison, ensure_ascii=False, indent=2))
+
+    if args.command == "rag":
+        try:
+            if args.rag_command == "ingest":
+                rag_ingest(
+                    Path(args.corpus_dir).resolve(),
+                    Path(args.index_path).resolve(),
+                    args.max_chars,
+                )
+            elif args.rag_command == "search":
+                rag_search_cli(
+                    args.query,
+                    Path(args.index_path).resolve(),
+                    args.top_k,
+                    args.filters,
+                    args.evidence_only,
+                )
+        except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
+            parser.error(str(exc))
+
+    if args.command == "rsi":
+        try:
+            if args.rsi_command == "propose":
+                rsi_propose(args.report_patterns, Path(args.store_root).resolve())
+            elif args.rsi_command == "run":
+                asyncio.run(
+                    async_rsi_run(
+                        graph_id=args.graph,
+                        workspace=Path(args.workspace).resolve(),
+                        evals_dir=Path(args.evals_dir).resolve(),
+                        report_patterns=args.report_patterns,
+                        experiment_root=Path(args.experiment_root).resolve(),
+                        promotions_root=Path(args.store_root).resolve(),
+                        model_routing=args.model_routing,
+                        cost_config=args.cost_config,
+                    )
+                )
+            elif args.rsi_command == "status":
+                rsi_status(Path(args.store_root).resolve())
+            elif args.rsi_command == "approve":
+                rsi_approve(
+                    args.proposal_id,
+                    approver=args.approver,
+                    reason=args.reason,
+                    promotions_root=Path(args.store_root).resolve(),
+                    confirm=args.confirm,
+                )
+        except (FileNotFoundError, ValueError) as exc:
+            parser.error(str(exc))
 
     if args.command == "graph":
         if args.graph_command == "list":

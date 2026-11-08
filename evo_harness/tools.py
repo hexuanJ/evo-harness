@@ -296,4 +296,9 @@ def default_registry() -> ToolRegistry:
         )
     )
 
+    # Import lazily: rag.py imports the shared Tool/Policy contracts above.
+    from .rag import register_rag_tools
+
+    register_rag_tools(registry)
+
     return registry

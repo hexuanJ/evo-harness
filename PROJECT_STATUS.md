@@ -460,3 +460,28 @@ python3 scripts/check_env.py
   - group by domain/topic/audience/task;
   - aggregate model usage and failed checks;
   - persist JSON/Markdown benchmark summary.
+
+## v0.15 RAG and Safe Self-Improvement
+
+- Added dependency-free RAG module:
+  - Markdown heading/paragraph chunking;
+  - deterministic BM25 retrieval;
+  - source path, source hash, chunk hash, heading path and line range;
+  - policy-confined `rag_search` tool;
+  - untrusted evidence framing and prompt-injection scanning;
+  - `rag ingest/search` CLI.
+- Added `edu.rag-explain.graph`:
+  - `rag_search -> education planner -> education writer`;
+  - completed a real DeepSeek model run.
+- Added safe RSI-style self-improvement module:
+  - extracts missing grounded/required terms from failed reports;
+  - proposes narrow `merge_focus_terms` patches;
+  - clones isolated workspaces and reruns candidate cases;
+  - compares quality before token/duration efficiency;
+  - records append-only proposals, approvals, report hashes and patch hashes;
+  - supports active patch pointers and `apply_active_patch`;
+  - does not modify source code automatically.
+- Added `rsi propose/run/status/approve` CLI.
+- Real RSI runs produced 1 explanation and 3 quiz candidates for human review;
+  none were auto-promoted.
+- Tests increased from 81 to 93.

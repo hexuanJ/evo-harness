@@ -148,7 +148,12 @@ class ContentGuard:
         if not result.ok or not isinstance(result.data, dict):
             return GuardedToolResult(result=result)
 
-        supported = tool_name in {"fs_read", "http_get", "select_evidence"}
+        supported = tool_name in {
+            "fs_read",
+            "http_get",
+            "select_evidence",
+            "rag_search",
+        }
 
         data = dict(result.data)
         flags: list[dict[str, str]] = []
@@ -179,6 +184,31 @@ class ContentGuard:
             data["selected"] = selected
             if marked_count:
                 data["untrusted_context_count"] = marked_count
+        elif tool_name == "rag_search" and isinstance(data.get("results"), list):
+            query = str(data.get("query", "rag-search"))
+            marked_results: list[Any] = []
+            flags.extend(scan_prompt_injection(str(data.get("evidence_pack", ""))))
+            for index, rag_result in enumerate(data["results"]):
+                if not isinstance(rag_result, dict):
+                    marked_results.append(rag_result)
+                    continue
+                safe_result = dict(rag_result)
+                content = safe_result.get("content")
+                if isinstance(content, str):
+                    marked = mark_untrusted(
+                        f"{rag_result.get('source_path', 'rag')}#{rag_result.get('chunk_id', index)}",
+                        content,
+                    )
+                    safe_result["content"] = marked.wrapped
+                    flags.extend(marked.flags)
+                marked_results.append(safe_result)
+            data["results"] = marked_results
+            if data.get("evidence_pack") is not None:
+                data["evidence_pack"] = mark_untrusted(
+                    "rag-evidence-pack",
+                    str(data["evidence_pack"]),
+                ).wrapped
+            data["untrusted_context_count"] = len(marked_results)
 
         return GuardedToolResult(
             result=ToolResult(result.ok, data, result.error),

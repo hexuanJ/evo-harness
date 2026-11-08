@@ -1,4 +1,4 @@
-# EvoHarness v0.14
+# EvoHarness v0.15
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -219,6 +219,45 @@ average duration 13.72s
 ```
 
 失败修复过程见 `docs/EDU_BENCHMARK.md`。
+
+## v0.15 RAG 与安全自改进
+
+### RAG
+
+新增本地教育材料检索模块：
+
+```bash
+evo-harness rag ingest
+evo-harness rag search '细胞膜 细胞核' --top-k 3
+evo-harness graph run \
+  --graph edu.rag-explain.graph \
+  --input 'concept=细胞' \
+  --input 'audience=初中生' \
+  --input 'focus_terms=["细胞膜","细胞核"]'
+```
+
+当前版本使用确定性 BM25 检索，不依赖外部 embedding 服务。每个片段记录来源
+路径、来源哈希、片段哈希、标题路径、行号范围和检索分数。检索结果会被包装为
+不可信证据，要求模型只依据证据回答。`edu.rag-explain.graph` 已完成真实模型运行。
+
+### 安全自改进
+
+新增 RSI 治理模块：
+
+```bash
+evo-harness rsi propose '.evo/edu_benchmark/*/*.json'
+evo-harness rsi run \
+  --graph edu.explain-concept.graph \
+  '.evo/edu_benchmark/*/*.json'
+evo-harness rsi status
+evo-harness rsi approve <proposal_id> \
+  --approver alice \
+  --reason 'candidate fixes grounded term' \
+  --confirm
+```
+
+当前 RSI 不做自动代码修改。它只从失败评测中生成窄范围候选补丁，先做隔离复测，
+通过后仍需人工审批。审批记录包含候选报告哈希、补丁哈希、审批人和理由。
 
 ## v0.9 生产化能力
 

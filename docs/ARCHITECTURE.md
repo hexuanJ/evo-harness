@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.14
+# EvoHarness Architecture v0.15
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -24,6 +24,10 @@ EvoHarness is a small, auditable agent runtime.
     named approval metadata, semantic hash guards and rollback snapshots.
 13. Education Benchmark Plane: material-grounded cases, pedagogical hard checks,
     tag slices and combined cost/quality reports.
+14. Retrieval Plane: local chunk ingestion, deterministic BM25 scoring,
+    source citation and untrusted evidence framing.
+15. Self-Improvement Plane: failure-driven candidate patches, isolated A/B
+    evaluation, proposal hashes, human approval and active patch pointers.
 
 ## Current loop
 
@@ -52,8 +56,9 @@ User task
 
 ## Next increments
 
-1. Signed approval payloads and external approval-service integration.
-2. Candidate skill/graph patch promotion with the same gate contract.
-3. Semantic/LLM-judge checks behind the deterministic verifier gate.
-4. Larger routing eval sets and production shadow traffic.
-5. Automatic canary analysis after promotion.
+1. Embedding / hybrid retrieval behind the same RAG tool contract.
+2. RAG-specific benchmark metrics for recall@k, citation accuracy and
+   unsupported-span rate.
+3. Signed approval payloads and external approval-service integration.
+4. Generalize RSI candidate patches to skill prompts and graph definitions.
+5. Semantic/LLM-judge checks behind the deterministic verifier gate.

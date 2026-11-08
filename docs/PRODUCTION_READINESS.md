@@ -19,6 +19,8 @@
 | Routing decision | Intuition | Paired A/B with quality-first promotion gate |
 | Promotion | Manual file edit | Named approver, append-only history, active pointer and rollback |
 | Education quality | Generic QA only | Material-grounded benchmark with structure, terms, audience and safety checks |
+| Retrieval | Whole-file material reads | Deterministic local BM25 chunks with citations and untrusted framing |
+| Self improvement | Manual changes after eval | Candidate patches, isolated A/B, approval hashes and active pointers |
 
 ## New event contract
 
@@ -58,7 +60,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.14 result: **81 passed**.
+v0.15 result: **93 passed**.
 
 Additional real-model regression after the changes:
 
@@ -78,6 +80,8 @@ Additional real-model regression after the changes:
 | Concise-temp0 A/B | candidate for human review: same quality, -233 tokens, -0.46s avg duration |
 | Promotion store tests | promote, hash guard, rollback and audit history covered |
 | EduHarness-Bench v0.14 | 12/12 cases; 188/188 hard checks |
+| RAG real graph run | `retrieve_material -> planner -> writer` completed |
+| RSI real runs | 1 explanation candidate and 3 quiz candidates marked for human review |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly
@@ -114,3 +118,10 @@ score improvement.
    The final benchmark improved quality from 7/12 to 12/12 but increased tokens
    from 33,951 to 40,833. The next optimization must reduce retries/completion
    length without weakening grounded-term checks.
+7. **Retrieval evaluation**  
+   RAG execution and citations are implemented, but recall@k and citation
+   accuracy metrics are not yet benchmarked.
+8. **RSI patch scope**  
+   Candidate patches currently cover focus terms only; skill prompts and graph
+   definitions still require manual edits before the same approval flow can be
+   generalized.
