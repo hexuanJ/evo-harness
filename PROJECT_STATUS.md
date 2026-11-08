@@ -485,3 +485,34 @@ python3 scripts/check_env.py
 - Real RSI runs produced 1 explanation and 3 quiz candidates for human review;
   none were auto-promoted.
 - Tests increased from 81 to 93.
+
+## v0.16 Education Tutoring Control Plane
+
+- Added persistent learner profile memory:
+  - grade band, goal, known terms, mastery, misconceptions, accommodations,
+    recent concepts and turn count;
+  - append-only memory events;
+  - atomic current profile writes.
+- Added deterministic education intent router:
+  - explanation, practice, hint, answer submission, confusion, progress,
+    understanding and safety intents;
+  - concept extraction from explicit syntax, utterance and learner memory.
+- Added pedagogical routing:
+  - scaffolded/standard/extension explanation;
+  - misconception-first explanation or retrial;
+  - diagnostic practice and mastery check;
+  - scaffold hint or worked example;
+  - teacher escalation for safety and repeated misconceptions.
+- Added evidence-quality gate:
+  - minimum count and BM25 score;
+  - retrieve-more and assigned-material fallback;
+  - graph input construction for RAG, direct-material and quiz graphs.
+- Added online education monitor:
+  - safety, evidence, pedagogy and learner-state dimensions;
+  - weak evidence, confusion, frustration, unclear intent and tool errors;
+  - concrete retrieval/scaffolding/teacher-support interventions;
+  - persistent online scores and improvement lessons.
+- Added `tutor turn/status` CLI.
+- Added 17 tests covering memory, routing, evidence fallback, safety,
+  misconception resolution and online monitoring.
+- Tests increased from 92 to 99.

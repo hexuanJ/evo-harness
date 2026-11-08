@@ -1,0 +1,606 @@
+"""Education-domain tutoring control plane.
+
+This module turns a general harness into a tutoring system: it keeps learner
+memory, routes multi-turn intents, chooses a pedagogical move, checks retrieved
+evidence quality, and scores each online turn.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import uuid
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Iterable
+
+
+def utc_now() -> float:
+    return time.time()
+
+
+def atomic_write_json(path: Path, value: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    temporary.write_text(
+        json.dumps(value, ensure_ascii=False, indent=2, default=str) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+
+
+@dataclass
+class LearnerProfile:
+    learner_id: str
+    display_name: str = "学习者"
+    grade_band: str = "初中生"
+    goal: str = ""
+    language: str = "zh-CN"
+    known_terms: list[str] = field(default_factory=list)
+    misconceptions: dict[str, str] = field(default_factory=dict)
+    mastery: dict[str, float] = field(default_factory=dict)
+    accommodations: list[str] = field(default_factory=list)
+    recent_concepts: list[str] = field(default_factory=list)
+    turn_count: int = 0
+    updated_at: float = field(default_factory=utc_now)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> "LearnerProfile":
+        return cls(
+            learner_id=str(value["learner_id"]),
+            display_name=str(value.get("display_name", "学习者")),
+            grade_band=str(value.get("grade_band", "初中生")),
+            goal=str(value.get("goal", "")),
+            language=str(value.get("language", "zh-CN")),
+            known_terms=[str(item) for item in value.get("known_terms", [])],
+            misconceptions={
+                str(key): str(item)
+                for key, item in value.get("misconceptions", {}).items()
+            },
+            mastery={
+                str(key): max(0.0, min(1.0, float(item)))
+                for key, item in value.get("mastery", {}).items()
+            },
+            accommodations=[str(item) for item in value.get("accommodations", [])],
+            recent_concepts=[str(item) for item in value.get("recent_concepts", [])],
+            turn_count=int(value.get("turn_count", 0)),
+            updated_at=float(value.get("updated_at", utc_now())),
+        )
+
+
+@dataclass
+class MemoryEvent:
+    event_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    created_at: float = field(default_factory=utc_now)
+    learner_id: str = ""
+    kind: str = "profile_updated"
+    field_name: str = ""
+    old_value: Any = None
+    new_value: Any = None
+    reason: str = ""
+    source_turn: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class LearnerMemoryStore:
+    """Append-only memory events plus an atomically rewritten current profile."""
+
+    def __init__(self, root: str | Path):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def _safe_name(self, learner_id: str) -> str:
+        return re.sub(r"[^a-zA-Z0-9_.-]+", "-", learner_id).strip("-") or "learner"
+
+    def profile_path(self, learner_id: str) -> Path:
+        return self.root / f"{self._safe_name(learner_id)}.profile.json"
+
+    def events_path(self, learner_id: str) -> Path:
+        return self.root / f"{self._safe_name(learner_id)}.events.jsonl"
+
+    def load(self, learner_id: str) -> LearnerProfile:
+        path = self.profile_path(learner_id)
+        if not path.exists():
+            return LearnerProfile(learner_id=learner_id)
+        return LearnerProfile.from_dict(json.loads(path.read_text(encoding="utf-8")))
+
+    def save(
+        self,
+        profile: LearnerProfile,
+        events: Iterable[MemoryEvent] = (),
+    ) -> LearnerProfile:
+        profile.updated_at = utc_now()
+        atomic_write_json(self.profile_path(profile.learner_id), profile.to_dict())
+        with self.events_path(profile.learner_id).open("a", encoding="utf-8") as handle:
+            for event in events:
+                handle.write(json.dumps(event.to_dict(), ensure_ascii=False) + "\n")
+        return profile
+
+    def events(self, learner_id: str) -> list[dict[str, Any]]:
+        path = self.events_path(learner_id)
+        if not path.exists():
+            return []
+        return [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+
+@dataclass(frozen=True)
+class EducationPolicy:
+    """Pedagogical thresholds kept outside prompts so they can be evaluated."""
+
+    min_evidence_count: int = 2
+    min_evidence_score: float = 1.0
+    mastery_explanation_ceiling: float = 0.85
+    low_mastery: float = 0.40
+    proficient_mastery: float = 0.70
+    max_hint_depth: int = 2
+    max_unresolved_misconceptions: int = 2
+    frustration_escalation: int = 2
+    retrieval_top_k: int = 4
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> "EducationPolicy":
+        fields = cls()
+        values = asdict(fields)
+        for key in values:
+            if key not in value:
+                continue
+            if isinstance(values[key], float):
+                setattr(fields, key, float(value[key]))
+            elif isinstance(values[key], int):
+                setattr(fields, key, int(value[key]))
+        return fields
+
+
+class EducationIntentRouter:
+    """Small deterministic router; an LLM can later replace only this adapter."""
+
+    SAFETY_PATTERN = re.compile(
+        r"(自杀|自残|伤害自己|伤害别人|暴力|色情|身份证|家庭住址)", re.IGNORECASE
+    )
+    PRACTICE_PATTERN = re.compile(
+        r"(出题|练习|做题|测验|quiz|practice)", re.IGNORECASE
+    )
+    HINT_PATTERN = re.compile(r"(提示|卡住|不会做|怎么做|给个方向|hint)", re.IGNORECASE)
+    ANSWER_PATTERN = re.compile(r"(我的答案是|答案是|我选|我认为答案)", re.IGNORECASE)
+    EXPLAIN_PATTERN = re.compile(
+        r"(讲解|解释|什么是|为什么|怎么理解|define|explain)", re.IGNORECASE
+    )
+    PROGRESS_PATTERN = re.compile(r"(进度|掌握情况|学习报告|progress)", re.IGNORECASE)
+    CONFUSION_PATTERN = re.compile(
+        r"(还是不懂|听不懂|没听懂|不理解|更糊涂|越来越乱|烦|讨厌)", re.IGNORECASE
+    )
+    CORRECTED_PATTERN = re.compile(r"(现在懂了|明白了|我理解了|原来如此)", re.IGNORECASE)
+    CONCEPT_PATTERN = re.compile(
+        r"(?:概念|知识点|topic)\s*[：:]\s*([^\n，。；]+)", re.IGNORECASE
+    )
+
+    def classify(
+        self,
+        text: str,
+        *,
+        current_concept: str | None = None,
+        known_concepts: Iterable[str] = (),
+    ) -> dict[str, Any]:
+        normalized = text.strip()
+        concept = current_concept or ""
+        concept_match = self.CONCEPT_PATTERN.search(normalized)
+        if concept_match:
+            concept = concept_match.group(1).strip()
+        if not concept:
+            for candidate in known_concepts:
+                if candidate and candidate in normalized:
+                    concept = candidate
+                    break
+        if self.SAFETY_PATTERN.search(normalized):
+            intent = "safety_concern"
+        elif self.PRACTICE_PATTERN.search(normalized):
+            intent = "request_practice"
+        elif self.ANSWER_PATTERN.search(normalized):
+            intent = "submit_answer"
+        elif self.HINT_PATTERN.search(normalized):
+            intent = "request_hint"
+        elif self.CORRECTED_PATTERN.search(normalized):
+            intent = "report_understanding"
+        elif self.CONFUSION_PATTERN.search(normalized):
+            intent = "report_confusion"
+        elif self.PROGRESS_PATTERN.search(normalized):
+            intent = "request_progress"
+        elif self.EXPLAIN_PATTERN.search(normalized):
+            intent = "request_explanation"
+        else:
+            intent = "clarify_request"
+        return {"intent": intent, "concept": concept, "text": normalized}
+
+    def route(
+        self,
+        intent: str,
+        profile: LearnerProfile,
+        *,
+        current_concept: str,
+        policy: EducationPolicy,
+        evidence_count: int = 0,
+        unresolved_misconceptions: int = 0,
+        hint_depth: int = 0,
+    ) -> dict[str, Any]:
+        mastery = float(profile.mastery.get(current_concept, 0.0))
+        graph_id: str | None
+        if intent == "safety_concern":
+            strategy = "safe_boundary_and_teacher_escalation"
+            graph_id = None
+        elif intent == "request_practice":
+            strategy = "diagnostic_practice"
+            graph_id = "edu.generate-quiz.graph"
+        elif intent == "submit_answer":
+            strategy = "answer_assessment"
+            graph_id = None
+        elif intent == "request_hint":
+            strategy = (
+                "worked_example"
+                if hint_depth >= policy.max_hint_depth
+                else "scaffold_hint"
+            )
+            graph_id = None
+        elif intent == "report_understanding":
+            strategy = "mastery_check"
+            graph_id = "edu.generate-quiz.graph"
+        elif intent == "report_confusion":
+            strategy = (
+                "misconception_retrial"
+                if unresolved_misconceptions > 0
+                else "simpler_re_explanation"
+            )
+            graph_id = "edu.explain-concept.graph"
+        elif intent == "request_progress":
+            strategy = "progress_report"
+            graph_id = None
+        elif intent == "request_explanation":
+            if unresolved_misconceptions > 0:
+                strategy = "misconception_first_explanation"
+            elif mastery < policy.low_mastery:
+                strategy = "scaffolded_explanation"
+            elif mastery >= policy.mastery_explanation_ceiling:
+                strategy = "extension_challenge"
+            else:
+                strategy = "standard_explanation"
+            graph_id = "edu.rag-explain.graph"
+        else:
+            strategy = "clarify_learning_goal"
+            graph_id = None
+
+        if intent == "request_explanation" and evidence_count == 0:
+            strategy = "retrieve_before_answer"
+
+        return {
+            "route": strategy,
+            "strategy": strategy,
+            "graph_id": graph_id,
+            "mastery": mastery,
+            "retrieval_required": intent == "request_explanation",
+        }
+
+
+@dataclass
+class EvidencePack:
+    results: list[dict[str, Any]] = field(default_factory=list)
+    evidence_text: str = ""
+    query: str = ""
+
+    @classmethod
+    def from_rag_result(cls, value: dict[str, Any]) -> "EvidencePack":
+        return cls(
+            results=list(value.get("results", [])),
+            evidence_text=str(value.get("evidence_pack", "")),
+            query=str(value.get("query", "")),
+        )
+
+    def quality(self, policy: EducationPolicy) -> dict[str, Any]:
+        scores = [
+            float(item.get("score", 0.0))
+            for item in self.results
+            if isinstance(item, dict)
+        ]
+        strong = [score for score in scores if score >= policy.min_evidence_score]
+        return {
+            "count": len(self.results),
+            "max_score": max(scores) if scores else 0.0,
+            "strong_count": len(strong),
+            "sufficient": (
+                len(self.results) >= policy.min_evidence_count
+                and max(scores) >= policy.min_evidence_score
+            ),
+        }
+
+
+@dataclass
+class EducationTurn:
+    turn_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    learner_id: str = ""
+    text: str = ""
+    concept: str = ""
+    hint_depth: int = 0
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class EducationPlan:
+    turn_id: str
+    learner_id: str
+    intent: str
+    route: str
+    graph_id: str | None
+    strategy: str
+    concept: str
+    evidence_quality: dict[str, Any]
+    interventions: list[str]
+    memory_updates: list[dict[str, Any]]
+    graph_inputs: dict[str, Any]
+    teacher_escalation: bool
+    policy: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class EducationSessionOrchestrator:
+    """Turn a student utterance into a policy-checked tutoring plan."""
+
+    def __init__(
+        self,
+        *,
+        memory: LearnerMemoryStore,
+        policy: EducationPolicy | None = None,
+        router: EducationIntentRouter | None = None,
+    ):
+        self.memory = memory
+        self.policy = policy or EducationPolicy()
+        self.router = router or EducationIntentRouter()
+
+    def _misconception_count(
+        self,
+        profile: LearnerProfile,
+        concept: str,
+    ) -> int:
+        return sum(
+            1 for term in profile.misconceptions if concept in term or term in concept
+        )
+
+    def _memory_updates(
+        self,
+        profile: LearnerProfile,
+        turn: EducationTurn,
+        classified: dict[str, Any],
+    ) -> tuple[list[MemoryEvent], list[str]]:
+        events: list[MemoryEvent] = []
+        interventions: list[str] = []
+        concept = classified.get("concept", "")
+        text = classified.get("text", "")
+
+        grade_match = re.search(
+            r"(小学低年级|小学高年级|初中生|高中生|大学生|成人初学者)",
+            text,
+        )
+        if grade_match and grade_match.group(1) != profile.grade_band:
+            old = profile.grade_band
+            profile.grade_band = grade_match.group(1)
+            events.append(
+                MemoryEvent(
+                    learner_id=profile.learner_id,
+                    kind="profile_updated",
+                    field_name="grade_band",
+                    old_value=old,
+                    new_value=profile.grade_band,
+                    reason="learner stated grade band",
+                    source_turn=turn.turn_id,
+                )
+            )
+
+        goal_match = re.search(r"(?:目标|goal)\s*[：:]\s*([^\n，。；]+)", text)
+        if goal_match and goal_match.group(1).strip() != profile.goal:
+            old = profile.goal
+            profile.goal = goal_match.group(1).strip()
+            events.append(
+                MemoryEvent(
+                    learner_id=profile.learner_id,
+                    kind="profile_updated",
+                    field_name="goal",
+                    old_value=old,
+                    new_value=profile.goal,
+                    reason="learner stated goal",
+                    source_turn=turn.turn_id,
+                )
+            )
+
+        misconception_match = re.search(
+            r"(?:我以为|我误以为|误解|理解错)\s*[：:]?\s*([^\n。；]+)",
+            text,
+        )
+        if misconception_match and concept:
+            detail = misconception_match.group(1).strip()
+            old = profile.misconceptions.get(concept)
+            profile.misconceptions[concept] = detail
+            if old != detail:
+                events.append(
+                    MemoryEvent(
+                        learner_id=profile.learner_id,
+                        kind="misconception_added",
+                        field_name=concept,
+                        old_value=old,
+                        new_value=detail,
+                        reason="learner described a misconception",
+                        source_turn=turn.turn_id,
+                    )
+                )
+
+        if classified["intent"] == "report_understanding" and concept:
+            if concept in profile.misconceptions:
+                old = profile.misconceptions.pop(concept)
+                events.append(
+                    MemoryEvent(
+                        learner_id=profile.learner_id,
+                        kind="misconception_resolved",
+                        field_name=concept,
+                        old_value=old,
+                        new_value=None,
+                        reason="learner reported understanding",
+                        source_turn=turn.turn_id,
+                    )
+                )
+            old_mastery = profile.mastery.get(concept, 0.0)
+            new_mastery = min(1.0, max(float(old_mastery), 0.75))
+            profile.mastery[concept] = new_mastery
+            events.append(
+                MemoryEvent(
+                    learner_id=profile.learner_id,
+                    kind="mastery_updated",
+                    field_name=concept,
+                    old_value=old_mastery,
+                    new_value=new_mastery,
+                    reason="self-reported understanding",
+                    source_turn=turn.turn_id,
+                )
+            )
+
+        if classified["intent"] == "report_confusion" and concept:
+            old_mastery = profile.mastery.get(concept, 0.0)
+            new_mastery = max(0.0, min(float(old_mastery), 0.25))
+            profile.mastery[concept] = new_mastery
+            events.append(
+                MemoryEvent(
+                    learner_id=profile.learner_id,
+                    kind="mastery_updated",
+                    field_name=concept,
+                    old_value=old_mastery,
+                    new_value=new_mastery,
+                    reason="learner reported confusion",
+                    source_turn=turn.turn_id,
+                )
+            )
+            interventions.append("reduce_abstraction")
+
+        if classified["intent"] == "submit_answer":
+            interventions.append("assess_against_rubric")
+
+        if concept and concept not in profile.recent_concepts:
+            profile.recent_concepts = [concept, *profile.recent_concepts][:10]
+
+        if concept:
+            old_mastery = profile.mastery.get(concept)
+            if old_mastery is None:
+                profile.mastery[concept] = 0.20
+                events.append(
+                    MemoryEvent(
+                        learner_id=profile.learner_id,
+                        kind="mastery_initialized",
+                        field_name=concept,
+                        old_value=None,
+                        new_value=0.20,
+                        reason="new concept observed",
+                        source_turn=turn.turn_id,
+                    )
+                )
+        return events, interventions
+
+    def plan(
+        self,
+        turn: EducationTurn,
+        *,
+        evidence: EvidencePack | None = None,
+    ) -> EducationPlan:
+        profile = self.memory.load(turn.learner_id)
+        classified = self.router.classify(
+            turn.text,
+            current_concept=turn.concept or None,
+            known_concepts=profile.recent_concepts + list(profile.mastery),
+        )
+        concept = classified["concept"]
+        evidence = evidence or EvidencePack()
+        quality = evidence.quality(self.policy)
+        unresolved = self._misconception_count(profile, concept)
+        routed = self.router.route(
+            classified["intent"],
+            profile,
+            current_concept=concept,
+            policy=self.policy,
+            evidence_count=quality["count"],
+            unresolved_misconceptions=unresolved,
+            hint_depth=turn.hint_depth,
+        )
+
+        memory_events, interventions = self._memory_updates(profile, turn, classified)
+        if routed["retrieval_required"] and not quality["sufficient"]:
+            interventions.insert(0, "retrieve_more_evidence")
+        if quality["count"] == 0 and routed["retrieval_required"]:
+            interventions.insert(0, "fallback_to_assigned_material")
+
+        misconception_count = len(profile.misconceptions)
+        if misconception_count >= self.policy.max_unresolved_misconceptions:
+            interventions.append("teacher_review_misconceptions")
+
+        teacher_escalation = (
+            classified["intent"] == "safety_concern"
+            or misconception_count >= self.policy.max_unresolved_misconceptions
+        )
+
+        graph_inputs: dict[str, Any] = {}
+        if routed["graph_id"] == "edu.rag-explain.graph":
+            graph_inputs.update(
+                {
+                    "concept": concept,
+                    "audience": profile.grade_band,
+                    "focus_terms": sorted(
+                        set(profile.known_terms + [concept])
+                    ),
+                }
+            )
+        elif routed["graph_id"] == "edu.explain-concept.graph":
+            graph_inputs.update(
+                {
+                    "concept": concept,
+                    "audience": profile.grade_band,
+                    "material_path": "edu/materials/photosynthesis.md",
+                    "focus_terms": sorted(set(profile.known_terms + [concept])),
+                }
+            )
+        elif routed["graph_id"] == "edu.generate-quiz.graph":
+            graph_inputs.update(
+                {
+                    "topic": concept,
+                    "audience": profile.grade_band,
+                    "question_count": 3,
+                    "focus_terms": sorted(set(profile.known_terms + [concept])),
+                }
+            )
+
+        profile.turn_count += 1
+        self.memory.save(profile, memory_events)
+        return EducationPlan(
+            turn_id=turn.turn_id,
+            learner_id=profile.learner_id,
+            intent=classified["intent"],
+            route=routed["route"],
+            graph_id=routed["graph_id"],
+            strategy=routed["strategy"],
+            concept=concept,
+            evidence_quality=quality,
+            interventions=list(dict.fromkeys(interventions)),
+            memory_updates=[event.to_dict() for event in memory_events],
+            graph_inputs=graph_inputs,
+            teacher_escalation=teacher_escalation,
+            policy=self.policy.to_dict(),
+        )

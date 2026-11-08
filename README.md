@@ -1,4 +1,4 @@
-# EvoHarness v0.15
+# EvoHarness v0.16
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -219,6 +219,21 @@ average duration 13.72s
 ```
 
 失败修复过程见 `docs/EDU_BENCHMARK.md`。
+
+## v0.16 教育多轮辅导控制面
+
+新增 `tutor` 命令，把通用 Harness 收敛到真实教育场景：
+
+```bash
+evo-harness rag ingest
+evo-harness tutor turn \
+  --learner-id student-demo \
+  --text '请讲解细胞' \
+  --concept '细胞'
+evo-harness tutor status --learner-id student-demo
+```
+
+每个学习轮次会完成学习者记忆读取、意图识别、教学策略路由、教材证据质量检查、学习状态更新、在线教学质量评分，以及补充检索 / 降低抽象度 / 教师升级等干预。学习者画像持久化保存年级、学习目标、已掌握术语、掌握度、误解、最近概念和特殊学习需求。在线 monitor 输出 safety / evidence / pedagogy / learner state 四类分数，并把弱证据、学生困惑、工具错误转成可评估的改进建议。详见 `docs/EDUCATION_AGENT.md`。
 
 ## v0.15 RAG 与安全自改进
 

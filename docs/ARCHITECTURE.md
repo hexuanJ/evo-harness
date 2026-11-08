@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.15
+# EvoHarness Architecture v0.16
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -28,6 +28,8 @@ EvoHarness is a small, auditable agent runtime.
     source citation and untrusted evidence framing.
 15. Self-Improvement Plane: failure-driven candidate patches, isolated A/B
     evaluation, proposal hashes, human approval and active patch pointers.
+16. Education Plane: learner memory, intent routing, pedagogical policy,
+    multi-turn tutoring plans, evidence-quality gates and online monitor scores.
 
 ## Current loop
 

@@ -19,6 +19,14 @@ from .benchmarks import (
     render_benchmark_markdown,
 )
 from .config import load_cost_config, load_model_routing_config
+from .education import (
+    EducationPolicy,
+    EducationSessionOrchestrator,
+    EducationTurn,
+    EvidencePack,
+    LearnerMemoryStore,
+)
+from .education_monitor import EducationOnlineMonitor
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
 from .executor import ToolExecutor
@@ -40,7 +48,7 @@ from .loop import AgentLoop
 from .model import OpenAICompatibleModel
 from .policy import default_policy
 from .promotion import RoutingPromotionStore
-from .rag import BM25RagSearch, RagIndex, ingest_directory
+from .rag import BM25RagSearch, RagIndex, ingest_directory, rag_search
 from .routing_experiment import (
     RoutingExperiment,
     RoutingVariant,
@@ -821,6 +829,99 @@ def rsi_approve(
     print(json.dumps(approval.to_dict(), ensure_ascii=False, indent=2))
 
 
+async def async_tutor_turn(
+    *,
+    learner_id: str,
+    text: str,
+    concept: str,
+    hint_depth: int,
+    workspace: Path,
+    index_path: Path,
+    profile_root: Path,
+    monitor_root: Path,
+    policy: EducationPolicy,
+    execute: bool,
+    model_routing: Path | str | None,
+    cost_config: Path | str | None,
+) -> None:
+    memory = LearnerMemoryStore(profile_root)
+    orchestrator = EducationSessionOrchestrator(memory=memory, policy=policy)
+    turn = EducationTurn(
+        learner_id=learner_id,
+        text=text,
+        concept=concept,
+        hint_depth=hint_depth,
+    )
+    profile = memory.load(learner_id)
+    classified = orchestrator.router.classify(
+        text,
+        current_concept=concept or None,
+        known_concepts=profile.recent_concepts + list(profile.mastery),
+    )
+
+    evidence = EvidencePack()
+    if classified["intent"] == "request_explanation":
+        rag_result = await rag_search(
+            {
+                "index_path": str(index_path.resolve()),
+                "query": classified["concept"] or text,
+                "top_k": policy.retrieval_top_k,
+            },
+            default_policy(workspace),
+        )
+        if rag_result.ok:
+            evidence = EvidencePack.from_rag_result(rag_result.data or {})
+
+    plan = orchestrator.plan(turn, evidence=evidence)
+    monitor = EducationOnlineMonitor(monitor_root)
+    score = monitor.score(turn, plan)
+
+    graph_result = None
+    if execute and plan.graph_id:
+        graph = get_builtin_graph(plan.graph_id)
+        runner = build_graph_runner(
+            workspace,
+            model_routing=model_routing,
+            cost_config=cost_config,
+        )
+        graph_result = await runner.run(graph, plan.graph_inputs)
+
+    output = {
+        "turn": turn.to_dict(),
+        "plan": plan.to_dict(),
+        "online_score": score.to_dict(),
+        "profile": memory.load(learner_id).to_dict(),
+        "graph_result": None
+        if graph_result is None
+        else {
+            "run_id": graph_result.run_id,
+            "status": graph_result.status,
+            "final_output": graph_result.final_output,
+            "executed_nodes": graph_result.executed_nodes,
+            "trace_path": graph_result.trace_path,
+            "error": graph_result.error,
+            "total_usage": graph_result.total_usage,
+        },
+    }
+    print(json.dumps(output, ensure_ascii=False, indent=2, default=str))
+
+
+def tutor_status(
+    *,
+    learner_id: str,
+    profile_root: Path,
+    monitor_root: Path,
+) -> None:
+    memory = LearnerMemoryStore(profile_root)
+    monitor = EducationOnlineMonitor(monitor_root)
+    output = {
+        "profile": memory.load(learner_id).to_dict(),
+        "events": memory.events(learner_id),
+        "online_scores": monitor.scores(),
+    }
+    print(json.dumps(output, ensure_ascii=False, indent=2, default=str))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="evo-harness")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1140,6 +1241,67 @@ def main() -> None:
     rsi_approve_parser.add_argument(
         "--confirm",
         action="store_true",
+    )
+
+    tutor_parser = sub.add_parser(
+        "tutor",
+        help="Run one education tutoring turn with memory, RAG and online monitor",
+    )
+    tutor_sub = tutor_parser.add_subparsers(dest="tutor_command", required=True)
+    tutor_turn_parser = tutor_sub.add_parser(
+        "turn",
+        help="Classify a learner turn, retrieve evidence and build a tutoring plan",
+    )
+    tutor_turn_parser.add_argument("--learner-id", required=True)
+    tutor_turn_parser.add_argument("--text", required=True)
+    tutor_turn_parser.add_argument("--concept", default="")
+    tutor_turn_parser.add_argument("--hint-depth", type=int, default=0)
+    tutor_turn_parser.add_argument("--workspace", default="./workspace")
+    tutor_turn_parser.add_argument(
+        "--index-path",
+        default="./workspace/.evo/rag_index.json",
+    )
+    tutor_turn_parser.add_argument(
+        "--profile-root",
+        default="./workspace/.evo/learners",
+    )
+    tutor_turn_parser.add_argument(
+        "--monitor-root",
+        default="./workspace/.evo/education_monitor",
+    )
+    tutor_turn_parser.add_argument(
+        "--min-evidence-count",
+        type=int,
+        default=2,
+    )
+    tutor_turn_parser.add_argument(
+        "--retrieval-top-k",
+        type=int,
+        default=4,
+    )
+    tutor_turn_parser.add_argument(
+        "--execute",
+        action="store_true",
+        help="Actually execute the selected education graph",
+    )
+    tutor_turn_parser.add_argument(
+        "--model-routing",
+    )
+    tutor_turn_parser.add_argument(
+        "--cost-config",
+    )
+    tutor_status_parser = tutor_sub.add_parser(
+        "status",
+        help="Show learner memory events and online monitor scores",
+    )
+    tutor_status_parser.add_argument("--learner-id", required=True)
+    tutor_status_parser.add_argument(
+        "--profile-root",
+        default="./workspace/.evo/learners",
+    )
+    tutor_status_parser.add_argument(
+        "--monitor-root",
+        default="./workspace/.evo/education_monitor",
     )
 
     graph_parser = sub.add_parser("graph", help="Run explicit business graphs")
@@ -1603,6 +1765,37 @@ def main() -> None:
                     args.evidence_only,
                 )
         except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
+            parser.error(str(exc))
+
+    if args.command == "tutor":
+        try:
+            if args.tutor_command == "turn":
+                asyncio.run(
+                    async_tutor_turn(
+                        learner_id=args.learner_id,
+                        text=args.text,
+                        concept=args.concept,
+                        hint_depth=args.hint_depth,
+                        workspace=Path(args.workspace).resolve(),
+                        index_path=Path(args.index_path).resolve(),
+                        profile_root=Path(args.profile_root).resolve(),
+                        monitor_root=Path(args.monitor_root).resolve(),
+                        policy=EducationPolicy(
+                            min_evidence_count=args.min_evidence_count,
+                            retrieval_top_k=args.retrieval_top_k,
+                        ),
+                        execute=args.execute,
+                        model_routing=args.model_routing,
+                        cost_config=args.cost_config,
+                    )
+                )
+            elif args.tutor_command == "status":
+                tutor_status(
+                    learner_id=args.learner_id,
+                    profile_root=Path(args.profile_root).resolve(),
+                    monitor_root=Path(args.monitor_root).resolve(),
+                )
+        except (FileNotFoundError, ValueError) as exc:
             parser.error(str(exc))
 
     if args.command == "rsi":

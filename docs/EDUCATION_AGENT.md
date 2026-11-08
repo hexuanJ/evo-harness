@@ -1,0 +1,66 @@
+# Education Tutoring Agent
+
+The education vertical is no longer only “run a graph and check Markdown”.
+v0.16 adds the multi-turn control plane needed by a real tutoring product.
+
+## Education requirements addressed
+
+| Education need | EvoHarness implementation |
+|---|---|
+| Know the learner across sessions | Persistent learner profile: grade band, goal, known terms, mastery, misconceptions, accommodations, recent concepts |
+| Understand what the student wants | Deterministic intent classification: explanation, practice, hint, submit answer, confusion, progress, safety |
+| Choose a pedagogical move, not just answer | Router chooses scaffold, misconception-first explanation, diagnostic quiz, mastery check, worked example, teacher escalation |
+| Avoid teaching without evidence | RAG evidence quality gate: result count, BM25 score, retrieve-more and assigned-material fallback |
+| Track misconceptions over time | Memory events add, resolve and supersede misconceptions with reasons and turn IDs |
+| Adapt to confusion online | Online monitor scores learner state and emits simplify-language / scaffold interventions |
+| Escalate safely | Safety concerns and repeated unresolved misconceptions trigger teacher escalation |
+
+## Multi-turn flow
+
+```text
+student turn
+-> learner profile load
+-> intent + concept classification
+-> local RAG retrieval
+-> evidence-quality gate
+-> pedagogical route
+-> graph input construction
+-> graph execution
+-> online pedagogy score
+-> learner memory update
+-> improvement lesson
+```
+
+## Reference mechanisms adopted
+
+| Upstream idea | EvoHarness adaptation |
+|---|---|
+| Langfuse trace/session scoring | EducationOnlineMonitor scores every learner turn with dimensions and persistent JSONL scores |
+| Mem0 extracted/additive memory events | LearnerMemoryStore writes append-only memory events and rewrites the current profile atomically |
+| Harness² Propose–Probe–Compose | Monitor lessons become candidate policy changes; the existing RSI gate remains the approval boundary |
+| Dream-RSI replay/history pool | Monitor scores are persisted as replayable online episodes |
+| OpenViking structured context | Evidence packs include source path, hashes, heading path and line ranges |
+
+## Commands
+
+```bash
+evo-harness rag ingest
+evo-harness tutor turn \
+  --learner-id student-demo \
+  --text '请讲解细胞' \
+  --concept '细胞'
+evo-harness tutor status --learner-id student-demo
+```
+
+## Current boundary
+
+The first intent router is deterministic.  It is intentionally simple so the
+route and pedagogical thresholds are testable; a classifier model can later
+replace only this adapter.  The monitor is also rule-based, not an LLM judge.
+
+## Real smoke result
+
+A real DeepSeek tutoring turn used the local RAG index and executed
+`retrieve_material -> concept_planner -> education_writer`.  The graph completed
+with 4,576 total tokens.  The output included the required explanation sections,
+source-grounded cell structures and an explicitly labelled analogy.

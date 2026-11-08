@@ -21,6 +21,7 @@
 | Education quality | Generic QA only | Material-grounded benchmark with structure, terms, audience and safety checks |
 | Retrieval | Whole-file material reads | Deterministic local BM25 chunks with citations and untrusted framing |
 | Self improvement | Manual changes after eval | Candidate patches, isolated A/B, approval hashes and active pointers |
+| Education multi-turn | One-shot graph execution | Learner memory, intent router, pedagogical policy, online monitor and interventions |
 
 ## New event contract
 
@@ -60,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.15 result: **93 passed**.
+v0.16 result: **99 passed**.
 
 Additional real-model regression after the changes:
 
@@ -82,6 +83,7 @@ Additional real-model regression after the changes:
 | EduHarness-Bench v0.14 | 12/12 cases; 188/188 hard checks |
 | RAG real graph run | `retrieve_material -> planner -> writer` completed |
 | RSI real runs | 1 explanation candidate and 3 quiz candidates marked for human review |
+| Tutor end-to-end smoke | RAG retrieve -> planner -> writer completed; 4,576 tokens |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly
@@ -125,3 +127,11 @@ score improvement.
    Candidate patches currently cover focus terms only; skill prompts and graph
    definitions still require manual edits before the same approval flow can be
    generalized.
+9. **Retrieval evaluation**  
+   RAG execution and citations are implemented, but recall@k and citation
+   accuracy metrics are not yet benchmarked.
+10. **Tutoring execution benchmark**  
+    Multi-turn plan/memory/monitor is implemented; an end-to-end multi-turn
+    benchmark with real learner simulators is still missing.
+11. **Intent classifier**  
+    Deterministic router is testable but does not yet cover open-world phrasing.
