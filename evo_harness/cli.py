@@ -45,6 +45,7 @@ from .education_rsi import (
     render_education_rsi_candidate,
 )
 from .education_rubric import TeacherRubricJudge
+from .education_simulator import EducationStudentSimulator, LearnerPersona
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
 from .executor import ToolExecutor
@@ -1032,6 +1033,87 @@ async def async_tutor_episode_run(
     print(f"Markdown report: {saved_md}")
 
 
+async def async_tutor_simulate(
+    *,
+    learner_id: str,
+    concept: str,
+    misconception: str | None,
+    grade_band: str,
+    goal: str,
+    required_terms: list[str],
+    workspace: Path,
+    index_path: Path,
+    profile_root: Path,
+    monitor_root: Path,
+    reports_dir: Path,
+    policy: EducationPolicy,
+    execute_graph: bool,
+    teacher_judge: bool,
+    model_routing: Path | str | None,
+    cost_config: Path | str | None,
+) -> None:
+    if not execute_graph:
+        raise ValueError(
+            "student simulation evaluates real artifacts; pass --execute-graph"
+        )
+
+    async def graph_executor(graph_id: str, inputs: dict[str, Any]) -> dict[str, Any]:
+        graph = get_builtin_graph(graph_id)
+        runner = build_graph_runner(
+            workspace,
+            model_routing=model_routing,
+            cost_config=cost_config,
+        )
+        result = await runner.run(graph, inputs)
+        feedback = extract_graph_feedback(result, workspace=workspace)
+        return {
+            "run_id": result.run_id,
+            "status": result.status,
+            "final_text": feedback["final_text"],
+            "final_output": result.final_output,
+            "required_terms": feedback["required_terms"],
+            "grounded_terms": feedback["grounded_terms"],
+            "tool_errors": feedback["tool_errors"],
+            "executed_nodes": result.executed_nodes,
+            "total_usage": result.total_usage,
+            "error": result.error,
+        }
+
+    def runner_builder():
+        return EducationEpisodeRunner(
+            policy=policy,
+            workspace=workspace,
+            index_path=index_path,
+            profile_root=profile_root,
+            monitor_root=monitor_root,
+            graph_executor=graph_executor,
+            shared_state=True,
+            teacher_judge=(
+                TeacherRubricJudge(
+                    OpenAICompatibleModel(temperature=0.0),
+                    Path(monitor_root).resolve() / "teacher_judge",
+                )
+                if teacher_judge
+                else None
+            ),
+        )
+
+    simulator = EducationStudentSimulator(
+        runner_builder=runner_builder,
+        persona=LearnerPersona(
+            learner_id=learner_id,
+            concept=concept,
+            grade_band=grade_band,
+            goal=goal,
+            misconception=misconception,
+            required_terms=required_terms,
+        ),
+        report_root=reports_dir,
+    )
+    report = await simulator.run(teacher_judge=teacher_judge)
+    print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2, default=str))
+
+
 def load_monitor_scores(monitor_roots: list[Path]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for root in monitor_roots:
@@ -1631,6 +1713,81 @@ def main() -> None:
         "--teacher-judge",
         action="store_true",
         help="Run teacher-rubric LLM judge on graph outputs",
+    )
+    tutor_simulate_parser = tutor_sub.add_parser(
+        "simulate",
+        help="Run an adaptive synthetic learner through explanation and mastery check",
+    )
+    tutor_simulate_parser.add_argument("--learner-id", required=True)
+    tutor_simulate_parser.add_argument("--concept", required=True)
+    tutor_simulate_parser.add_argument("--misconception")
+    tutor_simulate_parser.add_argument(
+        "--grade-band",
+        default="初中生",
+    )
+    tutor_simulate_parser.add_argument(
+        "--goal",
+        default="理解并能够自查核心概念",
+    )
+    tutor_simulate_parser.add_argument(
+        "--required-term",
+        action="append",
+        default=[],
+        help="Required evidence term; repeatable",
+    )
+    tutor_simulate_parser.add_argument(
+        "--workspace",
+        default="./workspace",
+    )
+    tutor_simulate_parser.add_argument(
+        "--index-path",
+        default="./workspace/.evo/rag_index.json",
+    )
+    tutor_simulate_parser.add_argument(
+        "--profile-root",
+        default="./workspace/.evo/education_simulations/profiles",
+    )
+    tutor_simulate_parser.add_argument(
+        "--monitor-root",
+        default="./workspace/.evo/education_simulations/monitor",
+    )
+    tutor_simulate_parser.add_argument(
+        "--reports-dir",
+        default="./.evo/education_simulations",
+    )
+    tutor_simulate_parser.add_argument(
+        "--min-evidence-count",
+        type=int,
+        default=2,
+    )
+    tutor_simulate_parser.add_argument(
+        "--retrieval-top-k",
+        type=int,
+        default=4,
+    )
+    tutor_simulate_parser.add_argument(
+        "--execute-graph",
+        action="store_true",
+        help="Execute the selected explanation or quiz graph",
+    )
+    tutor_simulate_parser.add_argument(
+        "--model-routing",
+    )
+    tutor_simulate_parser.add_argument(
+        "--cost-config",
+    )
+    tutor_simulate_parser.add_argument(
+        "--teacher-judge",
+        action="store_true",
+        help="Include teacher-rubric review in learner acceptance decisions",
+    )
+    tutor_simulate_parser.add_argument(
+        "--use-active-education-policy",
+        action="store_true",
+    )
+    tutor_simulate_parser.add_argument(
+        "--education-rsi-root",
+        default="./.evo/education_rsi",
     )
     tutor_episode_parser.add_argument(
         "--use-active-education-policy",
@@ -2244,6 +2401,36 @@ def main() -> None:
                         model_routing=args.model_routing,
                         cost_config=args.cost_config,
                         teacher_judge=args.teacher_judge,
+                    )
+                )
+            elif args.tutor_command == "simulate":
+                asyncio.run(
+                    async_tutor_simulate(
+                        learner_id=args.learner_id,
+                        concept=args.concept,
+                        misconception=args.misconception,
+                        grade_band=args.grade_band,
+                        goal=args.goal,
+                        required_terms=args.required_term,
+                        workspace=Path(args.workspace).resolve(),
+                        index_path=Path(args.index_path).resolve(),
+                        profile_root=Path(args.profile_root).resolve(),
+                        monitor_root=Path(args.monitor_root).resolve(),
+                        reports_dir=Path(args.reports_dir).resolve(),
+                        policy=(
+                            EducationPolicyCandidateStore(
+                                Path(args.education_rsi_root).resolve()
+                            ).active_policy()
+                            if args.use_active_education_policy
+                            else EducationPolicy(
+                                min_evidence_count=args.min_evidence_count,
+                                retrieval_top_k=args.retrieval_top_k,
+                            )
+                        ),
+                        execute_graph=args.execute_graph,
+                        teacher_judge=args.teacher_judge,
+                        model_routing=args.model_routing,
+                        cost_config=args.cost_config,
                     )
                 )
         except (FileNotFoundError, ValueError) as exc:

@@ -1,4 +1,4 @@
-# EvoHarness v0.20
+# EvoHarness v0.21
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -239,6 +239,23 @@ evo-harness education-rsi approve <candidate_id> \
 ```
 
 candidate 只允许小范围调整教学阈值，例如 retrieval top-k、最低证据数、低掌握度阈值和最大提示深度。系统会在同一批教育 episode 下重放 baseline / candidate，任何 episode pass rate、route accuracy、evidence sufficiency、retrieval recall 等指标回退都会拒绝。通过重放的候选也仍需人工审批，再写入带哈希校验的 active policy pointer。
+
+## v0.21 自适应学生模拟器
+
+新增 `EducationStudentSimulator` 和 `evo-harness tutor simulate`。它不再只执行
+人工写好的静态 episode，而是在每一轮读取真实 Graph 产物、教育硬评审、online
+monitor、mastery 和 misconception 状态后决定学生下一句：继续要求简化讲解，或
+报告理解并触发掌握度检查。模拟器支持可选 teacher rubric，教师低分会阻止学生
+进入下一学习阶段。
+
+默认闭环是：请求讲解 -> 若通过教育输出契约则报告理解 -> 执行掌握度检查 quiz ->
+检查 mastery 是否达到 0.75、misconception 是否解除。连续失败会进入简化重讲；
+达到挫败阈值则停止。报告记录 mastery gain、turn pass rate、monitor score 和
+teacher judge pass rate。注意这是可复现的合成学生，不声称等价真实学生分布。
+
+真实细胞 smoke 完成两阶段闭环：hard review 均通过，monitor 平均分 `0.8475`，
+mastery `0.00 -> 0.75`，misconception 解除，stop reason 为
+`mastery_target_reached_and_misconception_resolved`，总 tokens `7,015`。
 
 ## v0.20 教师 Rubric 语义评审
 

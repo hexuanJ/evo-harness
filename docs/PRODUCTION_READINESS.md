@@ -21,7 +21,7 @@
 | Education quality | Generic QA only | Material-grounded benchmark with structure, terms, audience and safety checks |
 | Retrieval | Whole-file material reads | Deterministic local BM25 chunks with citations and untrusted framing |
 | Self improvement | Manual changes after eval | Candidate patches, isolated A/B, approval hashes and active pointers |
-| Education multi-turn | One-shot graph execution | Learner memory, intent router, pedagogical policy, post-execution output review, online monitor and advisory teacher rubric |
+| Education multi-turn | One-shot graph execution | Learner memory, intent router, pedagogical policy, post-execution output review, online monitor, advisory teacher rubric and adaptive learner simulation |
 
 ## New event contract
 
@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.20 result: **118 passed**.
+v0.21 result: **120 passed**.
 
 Additional real-model regression after the changes:
 
@@ -88,6 +88,7 @@ Additional real-model regression after the changes:
 | Education policy RSI demo | bounded candidate replayed; correctly rejected as tie without improvement |
 | Retrieval diagnostics | query expansion, RRF fusion, required-term recall and term fallback tested |
 | Teacher rubric smoke | real explanation passed hard review; teacher score 0.845; monitor score 0.893; 3,031 tokens |
+| Learner simulator | adaptive explanation -> mastery-check path tested; failure path stops at learner frustration threshold |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly
@@ -131,8 +132,9 @@ score improvement.
    Policy threshold replay is implemented; prompt, verifier and graph-structure
    candidates still need the same replay and approval contract.
 9. **Tutoring execution benchmark**
-   Multi-turn control-plane episodes are implemented. Real model output and
-   learner-simulator episodes still need a larger scored benchmark.
+   Static control-plane episodes and a deterministic adaptive simulator are
+   implemented. A larger scored benchmark with real model output and calibrated
+   student personas is still needed.
 10. **Intent classifier**
     Deterministic router is testable but does not yet cover open-world phrasing.
 11. **Historical replay volume**

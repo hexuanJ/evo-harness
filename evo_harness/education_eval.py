@@ -192,6 +192,7 @@ class EducationEpisodeRunner:
         monitor_root: Path,
         graph_executor: Callable[[str, dict[str, Any]], Any] | None = None,
         teacher_judge: TeacherRubricJudge | None = None,
+        shared_state: bool = False,
     ):
         self.policy = policy or EducationPolicy()
         self.workspace = Path(workspace)
@@ -200,6 +201,7 @@ class EducationEpisodeRunner:
         self.monitor_root = Path(monitor_root)
         self.graph_executor = graph_executor
         self.teacher_judge = teacher_judge
+        self.shared_state = shared_state
 
     async def run(
         self,
@@ -208,8 +210,16 @@ class EducationEpisodeRunner:
         graph_provider: Callable[[str], Any] | None = None,
     ) -> EpisodeResult:
         started = time.time()
-        profile_root = self.profile_root / spec.episode_id
-        monitor_root = self.monitor_root / spec.episode_id
+        profile_root = (
+            self.profile_root
+            if self.shared_state
+            else self.profile_root / spec.episode_id
+        )
+        monitor_root = (
+            self.monitor_root
+            if self.shared_state
+            else self.monitor_root / spec.episode_id
+        )
         memory = LearnerMemoryStore(profile_root)
         orchestrator = EducationSessionOrchestrator(
             memory=memory,

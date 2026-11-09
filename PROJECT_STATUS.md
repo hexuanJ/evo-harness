@@ -604,3 +604,26 @@ python3 scripts/check_env.py
 - Current regression: 118 tests passed.
 - Real smoke: graph completed; hard review passed; teacher score 0.845;
   monitor score 0.893; no red flag; 3,031 tokens.
+
+## v0.21 Adaptive Learner Simulator
+
+- Added `LearnerPersona`, `SimulatedTurn`, `SimulationReport` and
+  `EducationStudentSimulator`.
+- Added adaptive turn decisions based on executed graph status, hard output
+  review, monitor score, optional teacher rubric, mastery and misconception
+  state.
+- Added explanation -> understanding/mastery-check flow.
+- Added low-quality output -> simpler explanation flow.
+- Added learner frustration threshold and auditable stop reasons.
+- Added mastery gain, misconception resolution, turn pass rate, monitor score
+  and teacher judge pass-rate metrics.
+- Added simulator JSON report persistence.
+- Added `shared_state` to `EducationEpisodeRunner` so adaptive simulator turns
+  can update one learner profile and one monitor stream.
+- Added `tutor simulate` CLI with graph execution and optional teacher judge.
+- Added tests for successful explanation -> mastery-check progression and the
+  repeated-failure stop path.
+- Current regression: 120 tests passed.
+- Real smoke completed explanation and mastery-check graphs: turn pass rate
+  1.0; average monitor score 0.8475; mastery gain 0.75; misconception
+  resolved; 7,015 total tokens.

@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.20
+# EvoHarness Architecture v0.21
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -40,6 +40,9 @@ EvoHarness is a small, auditable agent runtime.
 20. Teacher Rubric Plane: bounded semantic review of conceptual accuracy,
     clarity, grade fit, misconception handling, engagement and evidence use;
     scores are validated and locally recomputed before monitor integration.
+21. Learner Simulation Plane: persona-driven adaptive student turns that consume
+    executed artefacts, hard reviews, monitor scores, mastery and misconception
+    state before choosing the next learning action.
 
 ## Current loop
 
