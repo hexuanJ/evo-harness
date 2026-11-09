@@ -8,6 +8,7 @@ from evo_harness.education import (
     EducationTurn,
     EvidencePack,
     LearnerMemoryStore,
+    material_path_for_concept,
 )
 
 
@@ -57,6 +58,24 @@ def test_router_selects_pedagogical_route_by_intent_and_mastery(tmp_path: Path):
         hint_depth=0,
     )
     assert routed["route"] == "scaffold_hint"
+
+
+def test_quiz_material_is_routed_by_concept(tmp_path: Path):
+    memory = LearnerMemoryStore(tmp_path / "memory")
+    orchestrator = EducationSessionOrchestrator(memory=memory)
+    cells = orchestrator.plan(
+        EducationTurn(learner_id="learner-material", text="请出题", concept="细胞")
+    )
+    fractions = orchestrator.plan(
+        EducationTurn(learner_id="learner-material", text="请出题", concept="分数")
+    )
+    assert cells.graph_id == "edu.generate-quiz.graph"
+    assert cells.graph_inputs["material_path"] == "edu/materials/cells.md"
+    assert fractions.graph_inputs["material_path"] == "edu/materials/fractions.md"
+    assert (
+        material_path_for_concept("光合作用")
+        == "edu/materials/photosynthesis.md"
+    )
 
 
 def test_explanation_requires_evidence_and_emits_retrieval_fallback(tmp_path: Path):

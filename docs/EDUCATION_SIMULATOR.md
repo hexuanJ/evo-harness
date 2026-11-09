@@ -64,6 +64,10 @@ The simulator only marks the episode passed when the tutor artefacts pass the
 hard contracts, mastery reaches the persona target, and the configured
 misconception is removed.
 
+The simulator also injects persona terms as `required_output_terms` for every
+graph stage.  This prevents a topical mismatch from hiding behind a planner's
+self-consistent but wrong `covered_terms`.
+
 ## CLI
 
 ```bash
@@ -91,5 +95,6 @@ teacher judge pass rate: 1.0 (no teacher judge call configured)
 mastery gain: 0.00 -> 0.75
 misconception resolved: true
 stop reason: mastery_target_reached_and_misconception_resolved
-total tokens: 7,015
+total tokens: 6,329
+topicality: both outputs contained 细胞/细胞膜/细胞核 and neither contained 光合作用
 ```

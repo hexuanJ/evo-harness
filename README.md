@@ -255,7 +255,8 @@ teacher judge pass rate。注意这是可复现的合成学生，不声称等价
 
 真实细胞 smoke 完成两阶段闭环：hard review 均通过，monitor 平均分 `0.8475`，
 mastery `0.00 -> 0.75`，misconception 解除，stop reason 为
-`mastery_target_reached_and_misconception_resolved`，总 tokens `7,015`。
+`mastery_target_reached_and_misconception_resolved`，总 tokens `6,329`。
+两阶段最终输出均包含细胞/细胞膜/细胞核，且不包含光合作用串题内容。
 
 ## v0.20 教师 Rubric 语义评审
 

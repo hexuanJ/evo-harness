@@ -47,6 +47,7 @@ class EpisodeTurnSpec:
     expected_mastery_min: float | None = None
     execute_graph: bool = False
     graph_expected_nodes: list[str] = field(default_factory=list)
+    required_output_terms: list[str] = field(default_factory=list)
     min_monitor_score: float = 0.60
     min_teacher_judge_score: float = 0.75
 
@@ -285,7 +286,8 @@ class EducationEpisodeRunner:
                     required_terms=(
                         [str(item) for item in raw.get("required_terms", [])]
                         or turn_spec.required_evidence_terms
-                    ),
+                    )
+                    + turn_spec.required_output_terms,
                 )
                 if self.teacher_judge is not None:
                     teacher_review = await self.teacher_judge.review(

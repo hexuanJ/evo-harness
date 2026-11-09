@@ -30,6 +30,26 @@ def atomic_write_json(path: Path, value: Any) -> None:
     temporary.replace(path)
 
 
+CONCEPT_MATERIALS: tuple[tuple[str, str], ...] = (
+    ("光合作用", "edu/materials/photosynthesis.md"),
+    ("生态系统", "edu/materials/ecosystem.md"),
+    ("细胞", "edu/materials/cells.md"),
+    ("分数", "edu/materials/fractions.md"),
+    ("物质三态", "edu/materials/states-of-matter.md"),
+    ("三态变化", "edu/materials/states-of-matter.md"),
+)
+
+
+def material_path_for_concept(concept: str) -> str:
+    """Route a known education concept to its source material."""
+
+    value = concept.strip()
+    for keyword, path in CONCEPT_MATERIALS:
+        if keyword in value:
+            return path
+    return "edu/materials/photosynthesis.md"
+
+
 @dataclass
 class LearnerProfile:
     learner_id: str
@@ -579,7 +599,7 @@ class EducationSessionOrchestrator:
                 {
                     "concept": concept,
                     "audience": profile.grade_band,
-                    "material_path": "edu/materials/photosynthesis.md",
+                    "material_path": material_path_for_concept(concept),
                     "focus_terms": sorted(set(profile.known_terms + [concept])),
                 }
             )
@@ -589,6 +609,7 @@ class EducationSessionOrchestrator:
                     "topic": concept,
                     "audience": profile.grade_band,
                     "question_count": 3,
+                    "material_path": material_path_for_concept(concept),
                     "focus_terms": sorted(set(profile.known_terms + [concept])),
                 }
             )

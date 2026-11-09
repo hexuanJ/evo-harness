@@ -101,6 +101,7 @@ class EducationStudentSimulator:
             text=text,
             concept=self.persona.concept,
             required_evidence_terms=list(required_terms or []),
+            required_output_terms=list(self.persona.required_terms),
             require_evidence=require_evidence,
             execute_graph=True,
             min_monitor_score=0.70,

@@ -620,10 +620,15 @@ python3 scripts/check_env.py
 - Added simulator JSON report persistence.
 - Added `shared_state` to `EducationEpisodeRunner` so adaptive simulator turns
   can update one learner profile and one monitor stream.
+- Added concept-to-material routing so cells quizzes read cells material instead
+  of the default photosynthesis material.
+- Added `required_output_terms` to episode specs and output review so simulator
+  persona terms cannot silently disappear from quiz outputs.
 - Added `tutor simulate` CLI with graph execution and optional teacher judge.
 - Added tests for successful explanation -> mastery-check progression and the
   repeated-failure stop path.
-- Current regression: 120 tests passed.
+- Added material-routing regression test.
+- Current regression: 121 tests passed.
 - Real smoke completed explanation and mastery-check graphs: turn pass rate
   1.0; average monitor score 0.8475; mastery gain 0.75; misconception
-  resolved; 7,015 total tokens.
+  resolved; 6,329 total tokens; both outputs stayed on the cells topic.

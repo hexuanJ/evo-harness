@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.21 result: **120 passed**.
+v0.21 result: **121 passed**.
 
 Additional real-model regression after the changes:
 
@@ -88,7 +88,7 @@ Additional real-model regression after the changes:
 | Education policy RSI demo | bounded candidate replayed; correctly rejected as tie without improvement |
 | Retrieval diagnostics | query expansion, RRF fusion, required-term recall and term fallback tested |
 | Teacher rubric smoke | real explanation passed hard review; teacher score 0.845; monitor score 0.893; 3,031 tokens |
-| Learner simulator | adaptive explanation -> mastery-check path tested; failure path stops at learner frustration threshold |
+| Learner simulator | adaptive explanation -> mastery-check path tested; cells quiz topically matched; failure path stops at learner frustration threshold |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly
