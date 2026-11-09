@@ -516,3 +516,26 @@ python3 scripts/check_env.py
 - Added 17 tests covering memory, routing, evidence fallback, safety,
   misconception resolution and online monitoring.
 - Tests increased from 92 to 99.
+
+## v0.17 Education Episode Benchmark and Retrieval Diagnostics
+
+- Added multi-turn `EpisodeSpec`, `EpisodeTurnSpec` and `EducationEpisodeRunner`.
+- Added end-to-end checks for intent, route, graph selection, evidence
+  sufficiency, retrieval recall, interventions, misconception state, mastery
+  state, monitor score and optional graph execution.
+- Added JSON/Markdown episode reports and `tutor episode` CLI.
+- Added three built-in education episodes:
+  - cells misconception resolution;
+  - fractions scaffold hint;
+  - safety escalation.
+- Added `EducationalRagRetriever`:
+  - query expansion from concept and required terms;
+  - reciprocal rank fusion across query variants;
+  - required-term coverage diagnostics;
+  - weak-recall reasons;
+  - conservative required-term fallback when BM25 misses key terms.
+- Improved evidence sufficiency: one high-confidence chunk may be sufficient
+  when retrieval recall is strong; low-score fragments still fail the gate.
+- Added `scripts/run_education_episodes.sh`.
+- Current offline benchmark: 3/3 episodes and 6/6 turns passed.
+- Tests increased from 99 to 102.

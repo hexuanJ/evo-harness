@@ -1,0 +1,35 @@
+{
+  "episode_id": "cells-misconception-001",
+  "learner_id": "student-cells-001",
+  "grade_band": "初中生",
+  "goal": "理解细胞结构并纠正常见误解",
+  "turns": [
+    {
+      "turn_id": "ask",
+      "text": "请讲解细胞",
+      "concept": "细胞",
+      "expected_intent": "request_explanation",
+      "expected_graph_id": "edu.rag-explain.graph",
+      "require_evidence": true,
+      "required_evidence_terms": ["细胞膜", "细胞核"],
+      "min_monitor_score": 0.7
+    },
+    {
+      "turn_id": "misconception",
+      "text": "我以为：动物细胞也有细胞壁和叶绿体",
+      "concept": "细胞",
+      "expected_intent": "clarify_request",
+      "expected_interventions": [],
+      "min_monitor_score": 0.5
+    },
+    {
+      "turn_id": "understood",
+      "text": "现在懂了，细胞核是控制中心",
+      "concept": "细胞",
+      "expected_intent": "report_understanding",
+      "expected_graph_id": "edu.generate-quiz.graph",
+      "expect_misconception_resolved": true,
+      "expected_mastery_min": 0.75
+    }
+  ]
+}

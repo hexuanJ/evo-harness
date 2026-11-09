@@ -1,0 +1,26 @@
+{
+  "episode_id": "fractions-hint-001",
+  "learner_id": "student-fractions-001",
+  "grade_band": "小学高年级",
+  "goal": "掌握同分母分数加减法",
+  "turns": [
+    {
+      "turn_id": "learn",
+      "text": "请讲解分数",
+      "concept": "分数",
+      "expected_intent": "request_explanation",
+      "expected_graph_id": "edu.rag-explain.graph",
+      "required_evidence_terms": ["分子", "分母"],
+      "require_evidence": true
+    },
+    {
+      "turn_id": "hint",
+      "text": "我卡住了，给我一点提示",
+      "concept": "分数",
+      "hint_depth": 1,
+      "expected_intent": "request_hint",
+      "expected_route": "scaffold_hint",
+      "min_monitor_score": 0.5
+    }
+  ]
+}

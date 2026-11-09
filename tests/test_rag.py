@@ -10,6 +10,7 @@ from evo_harness.graphs import get_builtin_graph
 from evo_harness.policy import default_policy
 from evo_harness.rag import (
     BM25RagSearch,
+    EducationalRagRetriever,
     RagIndex,
     build_evidence_pack,
     chunk_markdown,
@@ -123,6 +124,50 @@ def test_rag_search_requires_nonempty_query_and_rejects_bad_schema(tmp_path: Pat
         executor.execute("rag_search", {"index_path": "missing.json"}, policy)
     )
     assert execution.result.ok is False
+
+
+def test_retriever_fuses_query_variants_and_reports_required_term_recall(tmp_path: Path):
+    corpus = tmp_path / "materials"
+    corpus.mkdir()
+    (corpus / "cells.md").write_text(MATERIAL, encoding="utf-8")
+    index, index_path = ingest_directory(corpus, index_path=tmp_path / "index.json")
+    retriever = EducationalRagRetriever(BM25RagSearch(RagIndex.load(index_path)))
+
+    results, diagnostics = retriever.retrieve(
+        "膜 核",
+        top_k=2,
+        required_terms=["细胞膜", "细胞核"],
+    )
+
+    assert diagnostics.recall == 1.0
+    assert diagnostics.covered_required_terms == ["细胞膜", "细胞核"]
+    assert diagnostics.missing_required_terms == []
+    assert len(diagnostics.query_variants) > 1
+    assert results
+    assert "细胞膜" in "\n".join(item["content"] for item in results)
+
+
+def test_retriever_uses_term_fallback_when_bm25_misses(tmp_path: Path):
+    corpus = tmp_path / "materials"
+    corpus.mkdir()
+    (corpus / "cells.md").write_text(MATERIAL, encoding="utf-8")
+    (corpus / "fractions.md").write_text(
+        "# 分数\n\n约分不改变分数大小。\n",
+        encoding="utf-8",
+    )
+    index, index_path = ingest_directory(corpus, index_path=tmp_path / "index.json")
+    retriever = EducationalRagRetriever(BM25RagSearch(RagIndex.load(index_path)))
+
+    results, diagnostics = retriever.retrieve(
+        "完全无关的问法",
+        top_k=2,
+        required_terms=["约分"],
+    )
+
+    assert diagnostics.fallback_used is True
+    assert "required_term_fallback_used" in diagnostics.weak_recall_reasons
+    assert diagnostics.recall == 1.0
+    assert any("约分" in item["content"] for item in results)
 
 
 def test_rag_explain_graph_definition_validates():

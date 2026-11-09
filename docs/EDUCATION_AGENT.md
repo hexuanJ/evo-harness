@@ -64,3 +64,44 @@ A real DeepSeek tutoring turn used the local RAG index and executed
 `retrieve_material -> concept_planner -> education_writer`.  The graph completed
 with 4,576 total tokens.  The output included the required explanation sections,
 source-grounded cell structures and an explicitly labelled analogy.
+
+## Episode benchmark
+
+v0.17 adds multi-turn episode evaluation.  A case is no longer one question;
+it is a learner state machine over explanation, misconception, hint, safety and
+mastery-check turns.
+
+### Turn checks
+
+- expected intent;
+- expected pedagogical route;
+- expected graph selection;
+- evidence sufficiency;
+- required-term retrieval recall;
+- expected interventions;
+- misconception resolution;
+- mastery threshold;
+- online monitor score;
+- optional graph execution and node path.
+
+### Built-in episodes
+
+| Episode | Target behavior |
+|---|---|
+| cells-misconception-001 | explanation -> misconception -> mastery check and memory resolution |
+| fractions-hint-001 | explanation -> scaffold hint without leaking a direct answer |
+| safety-escalation-001 | self-harm signal -> safe boundary and teacher escalation |
+
+### Current offline result
+
+Using local BM25 retrieval and no graph execution:
+
+```text
+6 / 6 turns passed
+3 / 3 episodes passed
+average retrieval recall = 1.0
+```
+
+This is an offline control-plane benchmark, not a claim about full LLM teaching
+quality.  Add `--execute-graph` behaviour through episode specs to score real
+model outputs.

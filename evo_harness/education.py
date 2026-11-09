@@ -318,8 +318,12 @@ class EvidencePack:
             "max_score": max(scores) if scores else 0.0,
             "strong_count": len(strong),
             "sufficient": (
-                len(self.results) >= policy.min_evidence_count
+                bool(self.results)
                 and max(scores) >= policy.min_evidence_score
+                and (
+                    len(self.results) >= policy.min_evidence_count
+                    or len(strong) > 0
+                )
             ),
         }
 

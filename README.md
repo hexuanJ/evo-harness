@@ -1,4 +1,4 @@
-# EvoHarness v0.16
+# EvoHarness v0.17
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -219,6 +219,33 @@ average duration 13.72s
 ```
 
 失败修复过程见 `docs/EDU_BENCHMARK.md`。
+
+## v0.17 教育 Episode Benchmark
+
+新增多轮教育 episode 评测，不再只测单轮 graph：
+
+```bash
+bash scripts/run_education_episodes.sh
+```
+
+每个 turn 评测：
+
+```text
+intent accuracy
+route correctness
+evidence sufficiency
+retrieval recall
+expected interventions
+misconception state
+mastery state
+monitor score
+graph execution
+```
+
+已内置 3 类 episode：误解修正、提示教学、安全升级。当前离线 episode 结果为
+6/6 turns passed；episode-level pass rate 为 3/3。检索层新增 query expansion、
+RRF fusion、required-term recall 诊断和 term fallback，可区分“BM25 没找到”与
+“高置信单片段已足够”。
 
 ## v0.16 教育多轮辅导控制面
 

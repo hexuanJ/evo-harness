@@ -1,0 +1,71 @@
+import asyncio
+import json
+from pathlib import Path
+
+from evo_harness.education_eval import (
+    EducationEpisodeRunner,
+    load_episode_spec,
+    render_episode_report,
+)
+from evo_harness.rag import ingest_directory
+
+
+MATERIAL = """# 细胞
+
+细胞膜控制物质进出。细胞核含有遗传物质。
+"""
+
+
+def test_education_episode_runner_scores_memory_and_retrieval(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    materials = workspace / "edu" / "materials"
+    materials.mkdir(parents=True)
+    (materials / "cells.md").write_text(MATERIAL, encoding="utf-8")
+    index_path = workspace / ".evo" / "rag_index.json"
+    ingest_directory(materials, index_path=index_path)
+
+    spec_path = tmp_path / "episode.json"
+    spec_path.write_text(
+        json.dumps(
+            {
+                "episode_id": "episode-1",
+                "learner_id": "learner-1",
+                "grade_band": "初中生",
+                "turns": [
+                    {
+                        "turn_id": "ask",
+                        "text": "请讲解细胞",
+                        "concept": "细胞",
+                        "expected_intent": "request_explanation",
+                        "expected_graph_id": "edu.rag-explain.graph",
+                        "require_evidence": True,
+                        "required_evidence_terms": ["细胞膜", "细胞核"],
+                    },
+                    {
+                        "turn_id": "understood",
+                        "text": "现在懂了",
+                        "concept": "细胞",
+                        "expected_intent": "report_understanding",
+                        "expect_misconception_resolved": True,
+                        "expected_mastery_min": 0.75,
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    spec = load_episode_spec(spec_path)
+    runner = EducationEpisodeRunner(
+        workspace=workspace,
+        index_path=index_path,
+        profile_root=tmp_path / "profiles",
+        monitor_root=tmp_path / "monitor",
+    )
+    result = asyncio.run(runner.run(spec))
+
+    assert result.passed is True
+    assert result.passed_turns == 2
+    assert result.metrics["intent_accuracy"] == 1.0
+    assert result.metrics["average_retrieval_recall"] == 1.0
+    assert "Episode passed: `True`" in render_episode_report(result)

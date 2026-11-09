@@ -27,6 +27,12 @@ from .education import (
     LearnerMemoryStore,
 )
 from .education_monitor import EducationOnlineMonitor
+from .education_eval import (
+    EducationEpisodeRunner,
+    load_episode_spec,
+    render_episode_report,
+    save_episode_report,
+)
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
 from .executor import ToolExecutor
@@ -922,6 +928,59 @@ def tutor_status(
     print(json.dumps(output, ensure_ascii=False, indent=2, default=str))
 
 
+async def async_tutor_episode_run(
+    *,
+    spec_path: Path,
+    workspace: Path,
+    index_path: Path,
+    profile_root: Path,
+    monitor_root: Path,
+    reports_dir: Path,
+    policy: EducationPolicy,
+    model_routing: Path | str | None,
+    cost_config: Path | str | None,
+) -> None:
+    spec = load_episode_spec(spec_path)
+
+    async def graph_executor(graph_id: str, inputs: dict[str, Any]) -> dict[str, Any]:
+        graph = get_builtin_graph(graph_id)
+        runner = build_graph_runner(
+            workspace,
+            model_routing=model_routing,
+            cost_config=cost_config,
+        )
+        result = await runner.run(graph, inputs)
+        final_output = result.final_output
+        final_text = ""
+        if isinstance(final_output, dict):
+            final_text = str(final_output.get("text", ""))
+        elif final_output is not None:
+            final_text = str(final_output)
+        return {
+            "run_id": result.run_id,
+            "status": result.status,
+            "final_text": final_text,
+            "final_output": final_output,
+            "executed_nodes": result.executed_nodes,
+            "total_usage": result.total_usage,
+            "error": result.error,
+        }
+
+    runner = EducationEpisodeRunner(
+        policy=policy,
+        workspace=workspace,
+        index_path=index_path,
+        profile_root=profile_root,
+        monitor_root=monitor_root,
+        graph_executor=graph_executor,
+    )
+    result = await runner.run(spec)
+    saved_json, saved_md = save_episode_report(result, reports_dir)
+    print(render_episode_report(result))
+    print(f"JSON report: {saved_json}")
+    print(f"Markdown report: {saved_md}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="evo-harness")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1302,6 +1361,55 @@ def main() -> None:
     tutor_status_parser.add_argument(
         "--monitor-root",
         default="./workspace/.evo/education_monitor",
+    )
+    tutor_episode_parser = tutor_sub.add_parser(
+        "episode",
+        help="Run and score a complete multi-turn education episode",
+    )
+    tutor_episode_parser.add_argument(
+        "--spec",
+        required=True,
+    )
+    tutor_episode_parser.add_argument(
+        "--workspace",
+        default="./workspace",
+    )
+    tutor_episode_parser.add_argument(
+        "--index-path",
+        default="./workspace/.evo/rag_index.json",
+    )
+    tutor_episode_parser.add_argument(
+        "--profile-root",
+        default="./workspace/.evo/education_episodes/profiles",
+    )
+    tutor_episode_parser.add_argument(
+        "--monitor-root",
+        default="./workspace/.evo/education_episodes/monitor",
+    )
+    tutor_episode_parser.add_argument(
+        "--reports-dir",
+        default="./.evo/education_episodes",
+    )
+    tutor_episode_parser.add_argument(
+        "--min-evidence-count",
+        type=int,
+        default=2,
+    )
+    tutor_episode_parser.add_argument(
+        "--retrieval-top-k",
+        type=int,
+        default=4,
+    )
+    tutor_episode_parser.add_argument(
+        "--execute-graph",
+        action="store_true",
+        help="Execute graph turns marked execute_graph=true",
+    )
+    tutor_episode_parser.add_argument(
+        "--model-routing",
+    )
+    tutor_episode_parser.add_argument(
+        "--cost-config",
     )
 
     graph_parser = sub.add_parser("graph", help="Run explicit business graphs")
@@ -1794,6 +1902,23 @@ def main() -> None:
                     learner_id=args.learner_id,
                     profile_root=Path(args.profile_root).resolve(),
                     monitor_root=Path(args.monitor_root).resolve(),
+                )
+            elif args.tutor_command == "episode":
+                asyncio.run(
+                    async_tutor_episode_run(
+                        spec_path=Path(args.spec).resolve(),
+                        workspace=Path(args.workspace).resolve(),
+                        index_path=Path(args.index_path).resolve(),
+                        profile_root=Path(args.profile_root).resolve(),
+                        monitor_root=Path(args.monitor_root).resolve(),
+                        reports_dir=Path(args.reports_dir).resolve(),
+                        policy=EducationPolicy(
+                            min_evidence_count=args.min_evidence_count,
+                            retrieval_top_k=args.retrieval_top_k,
+                        ),
+                        model_routing=args.model_routing,
+                        cost_config=args.cost_config,
+                    )
                 )
         except (FileNotFoundError, ValueError) as exc:
             parser.error(str(exc))

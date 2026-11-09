@@ -337,6 +337,206 @@ class BM25RagSearch:
         return results
 
 
+@dataclass
+class RagRetrievalDiagnostics:
+    query_variants: list[str] = field(default_factory=list)
+    required_terms: list[str] = field(default_factory=list)
+    missing_required_terms: list[str] = field(default_factory=list)
+    weak_recall_reasons: list[str] = field(default_factory=list)
+    variant_hits: dict[str, int] = field(default_factory=dict)
+    fused_result_count: int = 0
+    fallback_used: bool = False
+    covered_required_terms: list[str] = field(default_factory=list)
+    recall: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class EducationalRagRetriever:
+    """Multi-query retrieval with recall diagnosis and term-based fallback.
+
+    A single student utterance often misses the terminology used by teaching
+    material.  We therefore probe several query variants and fuse their ranks.
+    If required lesson terms are still absent, a conservative term fallback
+    finds chunks that contain those terms, even when BM25 misses them.
+    """
+
+    def __init__(
+        self,
+        searcher: BM25RagSearch,
+        *,
+        rrf_k: int = 60,
+        min_score: float = 1.0,
+    ):
+        self.searcher = searcher
+        self.rrf_k = rrf_k
+        self.min_score = min_score
+
+    def _query_variants(
+        self,
+        query: str,
+        required_terms: Iterable[str],
+    ) -> list[str]:
+        variants = [query.strip()]
+        terms = [str(term).strip() for term in required_terms if str(term).strip()]
+        if terms:
+            variants.append(" ".join(terms))
+        tokens = tokenize(query)
+        if len(tokens) > 3:
+            variants.append(" ".join(tokens[:6]))
+        for term in terms:
+            variants.append(term)
+        unique: list[str] = []
+        for variant in variants:
+            variant = variant.strip()
+            if variant and variant not in unique:
+                unique.append(variant)
+        return unique
+
+    @staticmethod
+    def _term_covered(term: str, results: list[dict[str, Any]]) -> bool:
+        normalized = term.lower()
+        return any(
+            normalized in str(result.get("content", "")).lower()
+            or normalized in str(result.get("title", "")).lower()
+            for result in results
+        )
+
+    def retrieve(
+        self,
+        query: str,
+        *,
+        top_k: int = 4,
+        required_terms: Iterable[str] = (),
+        filters: dict[str, str] | None = None,
+    ) -> tuple[list[dict[str, Any]], RagRetrievalDiagnostics]:
+        if top_k < 1:
+            raise ValueError("top_k must be >= 1")
+        required = list(dict.fromkeys(str(term) for term in required_terms if term))
+        variants = self._query_variants(query, required)
+        fused_scores: dict[int, float] = {}
+        variant_hits: dict[str, int] = {}
+        all_results_by_index: dict[int, dict[str, Any]] = {}
+
+        for variant in variants:
+            variant_results = self.searcher.search(
+                variant,
+                top_k=max(top_k, 5),
+                filters=filters,
+            )
+            variant_hits[variant] = len(variant_results)
+            for result in variant_results:
+                chunk_id = str(result.get("chunk_id"))
+                chunk_index = next(
+                    (
+                        index
+                        for index, chunk in enumerate(self.searcher.index.chunks)
+                        if chunk.chunk_id == chunk_id
+                    ),
+                    -1,
+                )
+                if chunk_index < 0:
+                    continue
+                rank = int(result.get("rank", 1))
+                fused_scores[chunk_index] = fused_scores.get(chunk_index, 0.0) + (
+                    1.0 / (self.rrf_k + rank)
+                )
+                existing = all_results_by_index.get(chunk_index)
+                if existing is None or float(result.get("score", 0)) > float(
+                    existing.get("score", 0)
+                ):
+                    all_results_by_index[chunk_index] = result
+
+        ordered_indices = sorted(
+            fused_scores,
+            key=lambda index: (
+                -fused_scores[index],
+                self.searcher.index.chunks[index].chunk_id,
+            ),
+        )
+        results: list[dict[str, Any]] = []
+        for index_number in ordered_indices[:top_k]:
+            result = dict(all_results_by_index[index_number])
+            result["fused_score"] = round(fused_scores[index_number], 6)
+            results.append(result)
+
+        missing_terms = [
+            term for term in required if not self._term_covered(term, results)
+        ]
+        covered_terms = [term for term in required if term not in missing_terms]
+        reasons: list[str] = []
+        fallback_used = False
+        if not results:
+            reasons.append("no_bm25_results")
+        elif all(
+            float(result.get("score", 0)) < self.min_score for result in results
+        ):
+            reasons.append("all_bm25_scores_below_min_score")
+        if missing_terms:
+            reasons.append("required_terms_missing_from_top_k")
+
+        if missing_terms and required:
+            fallback_indices: list[int] = []
+            for index_number, chunk in enumerate(self.searcher.index.chunks):
+                if filters and any(
+                    chunk.tags.get(key) != value for key, value in filters.items()
+                ):
+                    continue
+                content = chunk.content.lower()
+                title = chunk.title.lower()
+                if any(
+                    term.lower() in content or term.lower() in title
+                    for term in missing_terms
+                ):
+                    fallback_indices.append(index_number)
+            if fallback_indices:
+                fallback_used = True
+                reasons.append("required_term_fallback_used")
+                existing_ids = {
+                    str(result.get("chunk_id")) for result in results
+                }
+                for index_number in fallback_indices[:top_k]:
+                    chunk = self.searcher.index.chunks[index_number]
+                    if chunk.chunk_id in existing_ids:
+                        continue
+                    results.append(
+                        {
+                            "rank": len(results) + 1,
+                            "score": self.searcher.score(query, index_number),
+                            "fused_score": 0.0,
+                            **chunk.citation(),
+                            "content": chunk.content,
+                            "retrieval_fallback": "required_term_match",
+                        }
+                    )
+                missing_terms = [
+                    term
+                    for term in required
+                    if not self._term_covered(term, results)
+                ]
+                covered_terms = [
+                    term for term in required if term not in missing_terms
+                ]
+
+        recall = (
+            len(covered_terms) / len(required)
+            if required
+            else 1.0
+        )
+        diagnostics = RagRetrievalDiagnostics(
+            query_variants=variants,
+            required_terms=required,
+            missing_required_terms=missing_terms,
+            weak_recall_reasons=reasons,
+            variant_hits=variant_hits,
+            fused_result_count=len(results),
+            fallback_used=fallback_used,
+            covered_required_terms=covered_terms,
+            recall=round(recall, 6),
+        )
+        return results, diagnostics
+
 def build_evidence_pack(
     query: str,
     results: list[dict[str, Any]],
@@ -379,9 +579,14 @@ async def rag_search(
         index_path = policy.check_read(args["index_path"])
         index = RagIndex.load(index_path)
         searcher = BM25RagSearch(index)
-        results = searcher.search(
+        retriever = EducationalRagRetriever(
+            searcher,
+            min_score=float(args.get("min_score", 1.0)),
+        )
+        results, diagnostics = retriever.retrieve(
             str(args.get("query", "")),
             top_k=int(args.get("top_k", 4)),
+            required_terms=[str(item) for item in args.get("required_terms", [])],
             filters=dict(args.get("filters", {})),
         )
         return ToolResult(
@@ -396,6 +601,7 @@ async def rag_search(
                     str(args.get("query", "")),
                     results,
                 ),
+                "diagnostics": diagnostics.to_dict(),
             },
         )
     except Exception as exc:
@@ -416,6 +622,11 @@ def register_rag_tools(registry: ToolRegistry) -> ToolRegistry:
                     "index_path": {"type": "string"},
                     "query": {"type": "string", "minLength": 1},
                     "top_k": {"type": "integer", "minimum": 1, "maximum": 10},
+                    "required_terms": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                    "min_score": {"type": "number", "minimum": 0},
                     "filters": {
                         "type": "object",
                         "additionalProperties": {"type": "string"},

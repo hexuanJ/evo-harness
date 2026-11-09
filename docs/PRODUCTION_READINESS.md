@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.16 result: **99 passed**.
+v0.17 result: **102 passed**.
 
 Additional real-model regression after the changes:
 
@@ -84,6 +84,8 @@ Additional real-model regression after the changes:
 | RAG real graph run | `retrieve_material -> planner -> writer` completed |
 | RSI real runs | 1 explanation candidate and 3 quiz candidates marked for human review |
 | Tutor end-to-end smoke | RAG retrieve -> planner -> writer completed; 4,576 tokens |
+| Education episode benchmark | 3/3 episodes; 6/6 turns passed offline |
+| Retrieval diagnostics | query expansion, RRF fusion, required-term recall and term fallback tested |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly
@@ -131,7 +133,7 @@ score improvement.
    RAG execution and citations are implemented, but recall@k and citation
    accuracy metrics are not yet benchmarked.
 10. **Tutoring execution benchmark**  
-    Multi-turn plan/memory/monitor is implemented; an end-to-end multi-turn
-    benchmark with real learner simulators is still missing.
+    Multi-turn control-plane episodes are implemented.  Real model output and
+    learner-simulator episodes still need a larger scored benchmark.
 11. **Intent classifier**  
     Deterministic router is testable but does not yet cover open-world phrasing.
