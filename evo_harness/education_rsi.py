@@ -1,0 +1,543 @@
+"""Replay-based policy self-improvement for the education control plane.
+
+This module does not rewrite prompts or source code.  It treats pedagogical
+thresholds as a small, auditable policy surface: online monitor failures propose
+candidate thresholds, replayed episodes probe the candidate, and only a
+non-regressive candidate can enter human approval.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+import uuid
+from collections import Counter
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Iterable
+
+from .education import (
+    EducationPolicy,
+    atomic_write_json,
+)
+from .education_eval import (
+    EducationEpisodeRunner,
+    EpisodeResult,
+    EpisodeSpec,
+)
+from .promotion import sha256_bytes
+
+
+CANDIDATE_DECISION = "candidate_for_human_review"
+REJECTED_DECISION = "rejected_replay_regression"
+TIE_DECISION = "tie_no_promotion"
+
+
+def policy_hash(policy: EducationPolicy) -> str:
+    value = policy.to_dict()
+    encoded = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def derive_education_policy_candidate(
+    scores: Iterable[dict[str, Any]],
+    *,
+    current_policy: EducationPolicy,
+    source_label: str = "online-monitor",
+) -> "EducationPolicyCandidate | None":
+    """Derive one bounded policy candidate from recurring online flags."""
+
+    rows = [row for row in scores if isinstance(row, dict)]
+    if not rows:
+        return None
+
+    flags: Counter[str] = Counter()
+    score_ids: list[str] = []
+    for row in rows:
+        score_ids.append(str(row.get("score_id", "")))
+        for flag in row.get("flags", []):
+            flags[str(flag)] += 1
+
+    patch: dict[str, Any] = {}
+    reasons: list[str] = []
+
+    weak_evidence = flags.get("weak_evidence", 0)
+    if weak_evidence:
+        next_top_k = min(10, current_policy.retrieval_top_k + 2)
+        next_count = min(5, current_policy.min_evidence_count + 1)
+        if next_top_k != current_policy.retrieval_top_k:
+            patch["retrieval_top_k"] = next_top_k
+        if next_count != current_policy.min_evidence_count:
+            patch["min_evidence_count"] = next_count
+        if current_policy.min_evidence_score > 1.0:
+            # Return to the standard gate before loosening pedagogy further.
+            patch["min_evidence_score"] = 1.0
+        reasons.append(
+            f"weak evidence observed {weak_evidence} time(s); "
+            "increase retrieval budget and normalize evidence score gate"
+        )
+
+    confusion = flags.get("learner_confusion", 0)
+    if confusion:
+        next_low_mastery = min(
+            0.70,
+            round(current_policy.low_mastery + 0.10, 6),
+        )
+        next_hint_depth = min(4, current_policy.max_hint_depth + 1)
+        if next_low_mastery != current_policy.low_mastery:
+            patch["low_mastery"] = next_low_mastery
+        if next_hint_depth != current_policy.max_hint_depth:
+            patch["max_hint_depth"] = next_hint_depth
+        reasons.append(
+            f"learner confusion observed {confusion} time(s); "
+            "prefer scaffolds and hints over full explanation"
+        )
+
+    if not patch:
+        return None
+
+    candidate_policy = EducationPolicy.from_dict(
+        {
+            **current_policy.to_dict(),
+            **patch,
+        }
+    )
+    changes = {
+        key: {
+            "old": getattr(current_policy, key),
+            "new": getattr(candidate_policy, key),
+        }
+        for key in patch
+    }
+    return EducationPolicyCandidate(
+        candidate_id=uuid.uuid4().hex,
+        created_at=time.time(),
+        source_label=source_label,
+        source_score_ids=score_ids,
+        source_flags=dict(flags),
+        current_policy=current_policy.to_dict(),
+        candidate_policy=candidate_policy.to_dict(),
+        patch=patch,
+        changes=changes,
+        rationale="; ".join(reasons),
+    )
+
+
+@dataclass
+class EducationPolicyCandidate:
+    candidate_id: str
+    created_at: float
+    source_label: str
+    source_score_ids: list[str]
+    source_flags: dict[str, int]
+    current_policy: dict[str, Any]
+    candidate_policy: dict[str, Any]
+    patch: dict[str, Any]
+    changes: dict[str, Any]
+    rationale: str
+    status: str = "proposed"
+    decision: str | None = None
+    replay_report_path: str | None = None
+    replay_report_sha256: str | None = None
+    baseline_metrics: dict[str, float] = field(default_factory=dict)
+    candidate_metrics: dict[str, float] = field(default_factory=dict)
+    improvements: list[str] = field(default_factory=list)
+    regressions: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class EducationRSIApproval:
+    candidate_id: str
+    action: str
+    approver: str
+    reason: str
+    replay_report_path: str
+    replay_report_sha256: str
+    candidate_policy_sha256: str
+    approved_at: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class EducationRSIError(ValueError):
+    pass
+
+
+class EducationPolicyCandidateStore:
+    """Append-only candidate, approval and active-policy storage."""
+
+    def __init__(self, root: str | Path = Path(".evo/education_rsi")):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def proposals_path(self) -> Path:
+        return self.root / "candidates.jsonl"
+
+    @property
+    def approvals_path(self) -> Path:
+        return self.root / "approvals.jsonl"
+
+    @property
+    def active_policy_path(self) -> Path:
+        return self.root / "active_policy.json"
+
+    def propose(self, candidate: EducationPolicyCandidate) -> EducationPolicyCandidate:
+        with self.proposals_path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(candidate.to_dict(), ensure_ascii=False, default=str) + "\n"
+            )
+        return candidate
+
+    def candidates(self) -> list[dict[str, Any]]:
+        if not self.proposals_path.exists():
+            return []
+        return [
+            json.loads(line)
+            for line in self.proposals_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+    def latest_candidate(self, candidate_id: str) -> dict[str, Any] | None:
+        matches = [
+            row
+            for row in self.candidates()
+            if row.get("candidate_id") == candidate_id
+        ]
+        return matches[-1] if matches else None
+
+    def record_replay(
+        self,
+        candidate: EducationPolicyCandidate,
+        *,
+        replay_report_path: Path,
+    ) -> EducationPolicyCandidate:
+        candidate.replay_report_path = str(replay_report_path.resolve())
+        candidate.replay_report_sha256 = sha256_bytes(
+            Path(candidate.replay_report_path).read_bytes()
+        )
+        with self.proposals_path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(candidate.to_dict(), ensure_ascii=False, default=str) + "\n"
+            )
+        return candidate
+
+    def approvals(self) -> list[dict[str, Any]]:
+        if not self.approvals_path.exists():
+            return []
+        return [
+            json.loads(line)
+            for line in self.approvals_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+    def approve(
+        self,
+        candidate_id: str,
+        *,
+        approver: str,
+        reason: str,
+        confirm: bool = False,
+    ) -> tuple[dict[str, Any], EducationRSIApproval]:
+        latest = self.latest_candidate(candidate_id)
+        if latest is None:
+            raise EducationRSIError(f"candidate not found: {candidate_id}")
+        if latest.get("status") != CANDIDATE_DECISION:
+            raise EducationRSIError(
+                f"candidate is not ready for approval: {latest.get('status')!r}"
+            )
+        if not confirm:
+            raise EducationRSIError("approval requires explicit confirm=true")
+        if not approver.strip():
+            raise EducationRSIError("approval requires a named approver")
+        if not reason.strip():
+            raise EducationRSIError("approval requires a review reason")
+
+        replay_path = Path(str(latest.get("replay_report_path", "")))
+        if not replay_path.exists():
+            raise EducationRSIError(f"replay report missing: {replay_path}")
+        replay_sha = sha256_bytes(replay_path.read_bytes())
+        if latest.get("replay_report_sha256") != replay_sha:
+            raise EducationRSIError("replay report hash mismatch")
+
+        policy = EducationPolicy.from_dict(latest["candidate_policy"])
+        approval = EducationRSIApproval(
+            candidate_id=candidate_id,
+            action="approve",
+            approver=approver.strip(),
+            reason=reason.strip(),
+            replay_report_path=str(replay_path.resolve()),
+            replay_report_sha256=replay_sha,
+            candidate_policy_sha256=policy_hash(policy),
+            approved_at=time.time(),
+        )
+        with self.approvals_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(approval.to_dict(), ensure_ascii=False) + "\n")
+
+        active = {
+            "candidate_id": candidate_id,
+            "policy": policy.to_dict(),
+            "policy_sha256": approval.candidate_policy_sha256,
+            "replay_report_path": approval.replay_report_path,
+            "replay_report_sha256": approval.replay_report_sha256,
+            "approver": approval.approver,
+            "approved_at": approval.approved_at,
+            "reason": approval.reason,
+        }
+        atomic_write_json(self.active_policy_path, active)
+        return latest, approval
+
+    def active_policy(self) -> EducationPolicy | None:
+        if not self.active_policy_path.exists():
+            return None
+        raw = json.loads(self.active_policy_path.read_text(encoding="utf-8"))
+        policy = EducationPolicy.from_dict(raw.get("policy", {}))
+        current_hash = policy_hash(policy)
+        if raw.get("policy_sha256") != current_hash:
+            raise EducationRSIError("active education policy hash mismatch")
+        replay_path = Path(str(raw.get("replay_report_path", "")))
+        if replay_path.exists():
+            replay_sha = sha256_bytes(replay_path.read_bytes())
+            if raw.get("replay_report_sha256") != replay_sha:
+                raise EducationRSIError("active education replay hash mismatch")
+        else:
+            raise EducationRSIError("active education replay report is missing")
+        return policy
+
+
+PRIMARY_REPLAY_METRICS = (
+    "episode_pass_rate",
+    "turn_pass_rate",
+    "intent_accuracy",
+    "route_accuracy",
+    "evidence_sufficiency",
+    "average_retrieval_recall",
+    "misconception_state_accuracy",
+    "graph_execution_success",
+)
+TELEMETRY_REPLAY_METRICS = (
+    "average_monitor_score",
+)
+
+
+def aggregate_episode_metrics(results: Iterable[EpisodeResult]) -> dict[str, float]:
+    rows = list(results)
+    if not rows:
+        raise EducationRSIError("cannot replay zero education episodes")
+    aggregated = {
+        key: round(
+            sum(float(row.metrics.get(key, 0.0)) for row in rows) / len(rows),
+            6,
+        )
+        for key in rows[0].metrics
+    }
+    aggregated["episode_pass_rate"] = sum(bool(row.passed) for row in rows) / len(rows)
+    return aggregated
+
+
+class EducationPolicyReplayRunner:
+    """Run baseline and candidate policy over the same episode specs."""
+
+    def __init__(
+        self,
+        *,
+        episode_specs: Iterable[EpisodeSpec],
+        workspace: Path,
+        index_path: Path,
+        reports_root: Path,
+        baseline_policy: EducationPolicy,
+        candidate_policy: EducationPolicy,
+    ):
+        self.episode_specs = list(episode_specs)
+        self.workspace = Path(workspace)
+        self.index_path = Path(index_path)
+        self.reports_root = Path(reports_root)
+        self.baseline_policy = baseline_policy
+        self.candidate_policy = candidate_policy
+        if not self.episode_specs:
+            raise EducationRSIError("policy replay requires at least one episode")
+
+    async def _run_arm(
+        self,
+        label: str,
+        policy: EducationPolicy,
+    ) -> list[EpisodeResult]:
+        results: list[EpisodeResult] = []
+        for spec in self.episode_specs:
+            runner = EducationEpisodeRunner(
+                policy=policy,
+                workspace=self.workspace,
+                index_path=self.index_path,
+                profile_root=self.reports_root / label / "profiles",
+                monitor_root=self.reports_root / label / "monitor",
+            )
+            results.append(await runner.run(spec))
+        return results
+
+    async def replay(self) -> tuple[dict[str, float], dict[str, float]]:
+        baseline_results = await self._run_arm("baseline", self.baseline_policy)
+        candidate_results = await self._run_arm("candidate", self.candidate_policy)
+        baseline_metrics = aggregate_episode_metrics(baseline_results)
+        candidate_metrics = aggregate_episode_metrics(candidate_results)
+        return baseline_metrics, candidate_metrics
+
+
+def compare_policy_replay(
+    baseline: dict[str, float],
+    candidate: dict[str, float],
+) -> tuple[list[str], list[str], str]:
+    improvements: list[str] = []
+    regressions: list[str] = []
+    tolerance = 1e-9
+    for metric in PRIMARY_REPLAY_METRICS:
+        base = float(baseline.get(metric, 0.0))
+        cand = float(candidate.get(metric, 0.0))
+        if cand > base + tolerance:
+            improvements.append(metric)
+        elif cand < base - tolerance:
+            regressions.append(metric)
+
+    for metric in TELEMETRY_REPLAY_METRICS:
+        base = float(baseline.get(metric, 0.0))
+        cand = float(candidate.get(metric, 0.0))
+        if cand > base + tolerance:
+            improvements.append(metric)
+        elif cand < base - tolerance:
+            regressions.append(metric)
+
+    if regressions:
+        decision = REJECTED_DECISION
+    elif improvements:
+        decision = CANDIDATE_DECISION
+    else:
+        decision = TIE_DECISION
+    return improvements, regressions, decision
+
+
+class EducationRSIReplay:
+    """End-to-end candidate proposal, replay and store update."""
+
+    def __init__(
+        self,
+        *,
+        monitor_scores: Iterable[dict[str, Any]],
+        episode_specs: Iterable[EpisodeSpec],
+        workspace: Path,
+        index_path: Path,
+        experiment_root: Path,
+        store: EducationPolicyCandidateStore,
+        baseline_policy: EducationPolicy | None = None,
+    ):
+        self.monitor_scores = list(monitor_scores)
+        self.episode_specs = list(episode_specs)
+        self.workspace = Path(workspace)
+        self.index_path = Path(index_path)
+        self.experiment_root = Path(experiment_root)
+        self.store = store
+        self.baseline_policy = baseline_policy or EducationPolicy()
+
+    async def run(self) -> EducationPolicyCandidate:
+        candidate = derive_education_policy_candidate(
+            self.monitor_scores,
+            current_policy=self.baseline_policy,
+        )
+        if candidate is None:
+            raise EducationRSIError(
+                "monitor scores did not contain enough evidence for a safe policy patch"
+            )
+        self.store.propose(candidate)
+
+        replay_runner = EducationPolicyReplayRunner(
+            episode_specs=self.episode_specs,
+            workspace=self.workspace,
+            index_path=self.index_path,
+            reports_root=self.experiment_root / candidate.candidate_id,
+            baseline_policy=self.baseline_policy,
+            candidate_policy=candidate_policy_from(candidate),
+        )
+        baseline_metrics, candidate_metrics = await replay_runner.replay()
+        improvements, regressions, decision = compare_policy_replay(
+            baseline_metrics,
+            candidate_metrics,
+        )
+        candidate.status = decision
+        candidate.decision = decision
+        candidate.baseline_metrics = baseline_metrics
+        candidate.candidate_metrics = candidate_metrics
+        candidate.improvements = improvements
+        candidate.regressions = regressions
+
+        report_path = (
+            self.experiment_root
+            / candidate.candidate_id
+            / "replay_report.json"
+        )
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(
+            json.dumps(
+                candidate.to_dict(),
+                ensure_ascii=False,
+                indent=2,
+                default=str,
+            ) + "\n",
+            encoding="utf-8",
+        )
+        candidate = self.store.record_replay(
+            candidate,
+            replay_report_path=report_path,
+        )
+        return candidate
+
+
+def candidate_policy_from(candidate: EducationPolicyCandidate) -> EducationPolicy:
+    return EducationPolicy.from_dict(candidate.candidate_policy)
+
+
+def render_education_rsi_candidate(candidate: EducationPolicyCandidate) -> str:
+    lines = [
+        "# Education Policy RSI Candidate",
+        "",
+        f"- Candidate: `{candidate.candidate_id}`",
+        f"- Status: `{candidate.status}`",
+        f"- Decision: `{candidate.decision}`",
+        f"- Source flags: `{candidate.source_flags}`",
+        "",
+        "## Policy Changes",
+        "",
+        "| Field | Old | New |",
+        "|---|---:|---:|",
+    ]
+    for key, change in candidate.changes.items():
+        lines.append(f"| `{key}` | {change['old']} | {change['new']} |")
+    lines.extend(["", "## Rationale", "", candidate.rationale, ""])
+    if candidate.baseline_metrics:
+        lines.extend(
+            [
+                "## Replay Metrics",
+                "",
+                "| Metric | Baseline | Candidate |",
+                "|---|---:|---:|",
+            ]
+        )
+        for key in sorted(candidate.baseline_metrics):
+            lines.append(
+                f"| `{key}` | {candidate.baseline_metrics[key]:.4f} | "
+                f"{candidate.candidate_metrics.get(key, 0.0):.4f} |"
+            )
+    lines.extend(
+        [
+            "",
+            "A candidate is still inactive until `education-rsi approve --confirm`.",
+        ]
+    )
+    return "\n".join(lines) + "\n"

@@ -152,16 +152,18 @@ class EducationPolicy:
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> "EducationPolicy":
-        fields = cls()
-        values = asdict(fields)
-        for key in values:
+        defaults = cls()
+        kwargs: dict[str, Any] = {}
+        for key, default in asdict(defaults).items():
             if key not in value:
                 continue
-            if isinstance(values[key], float):
-                setattr(fields, key, float(value[key]))
-            elif isinstance(values[key], int):
-                setattr(fields, key, int(value[key]))
-        return fields
+            if isinstance(default, float):
+                kwargs[key] = float(value[key])
+            elif isinstance(default, int):
+                kwargs[key] = int(value[key])
+            else:
+                kwargs[key] = value[key]
+        return cls(**kwargs)
 
 
 class EducationIntentRouter:

@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.17 result: **102 passed**.
+v0.18 result: **107 passed**.
 
 Additional real-model regression after the changes:
 
@@ -85,6 +85,7 @@ Additional real-model regression after the changes:
 | RSI real runs | 1 explanation candidate and 3 quiz candidates marked for human review |
 | Tutor end-to-end smoke | RAG retrieve -> planner -> writer completed; 4,576 tokens |
 | Education episode benchmark | 3/3 episodes; 6/6 turns passed offline |
+| Education policy RSI demo | bounded candidate replayed; correctly rejected as tie without improvement |
 | Retrieval diagnostics | query expansion, RRF fusion, required-term recall and term fallback tested |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
@@ -137,3 +138,10 @@ score improvement.
     learner-simulator episodes still need a larger scored benchmark.
 11. **Intent classifier**  
     Deterministic router is testable but does not yet cover open-world phrasing.
+
+9. **Education RSI scope**  
+   Policy threshold replay is implemented; prompt, verifier and graph-structure
+   candidates still need the same replay and approval contract.
+10. **Historical replay volume**  
+    Current demo uses built-in episodes; recurring online traffic should build a
+    larger replay pool before approving policy changes.

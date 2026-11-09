@@ -539,3 +539,22 @@ python3 scripts/check_env.py
 - Added `scripts/run_education_episodes.sh`.
 - Current offline benchmark: 3/3 episodes and 6/6 turns passed.
 - Tests increased from 99 to 102.
+
+## v0.18 Education Policy RSI Replay
+
+- Added monitor-driven education policy candidates.
+- Added bounded threshold patch derivation from recurring weak-evidence and
+  learner-confusion flags.
+- Added baseline/candidate episode replay with isolated profile and monitor
+  roots.
+- Added strict replay comparison:
+  - any primary metric regression rejects the candidate;
+  - ties do not promote;
+  - explicit improvement enters human review.
+- Added append-only candidate/approval stores.
+- Added hash-guarded active education policy pointer.
+- Added `education-rsi propose/replay/status/approve/active-policy` CLI.
+- Added `tutor --use-active-education-policy` for approved policy consumption.
+- A real demo correctly rejected a candidate as `tie_no_promotion` when current
+  episodes already passed and candidate policy produced no measurable gain.
+- Tests increased from 102 to 107.

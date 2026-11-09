@@ -1,4 +1,4 @@
-# EvoHarness v0.17
+# EvoHarness v0.18
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -219,6 +219,26 @@ average duration 13.72s
 ```
 
 失败修复过程见 `docs/EDU_BENCHMARK.md`。
+
+## v0.18 教育策略 RSI
+
+新增 monitor-driven education policy replay：
+
+```bash
+evo-harness education-rsi propose \
+  --monitor-root ./workspace/.evo/education_monitor
+
+evo-harness education-rsi replay <candidate_id> \
+  'evals/education_episodes/*.json'
+
+evo-harness education-rsi status
+evo-harness education-rsi approve <candidate_id> \
+  --approver alice \
+  --reason 'replay has no quality regression' \
+  --confirm
+```
+
+candidate 只允许小范围调整教学阈值，例如 retrieval top-k、最低证据数、低掌握度阈值和最大提示深度。系统会在同一批教育 episode 下重放 baseline / candidate，任何 episode pass rate、route accuracy、evidence sufficiency、retrieval recall 等指标回退都会拒绝。通过重放的候选也仍需人工审批，再写入带哈希校验的 active policy pointer。
 
 ## v0.17 教育 Episode Benchmark
 

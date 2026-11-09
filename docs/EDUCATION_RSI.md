@@ -1,0 +1,98 @@
+# Education Policy RSI
+
+Education RSI is not recursive source-code editing.  It is a bounded replay loop
+for pedagogical thresholds.
+
+## Surface
+
+Only these policy fields may change:
+
+```text
+retrieval_top_k
+min_evidence_count
+min_evidence_score
+low_mastery
+proficient_mastery
+max_hint_depth
+max_unresolved_misconceptions
+frustration_escalation
+```
+
+A candidate cannot change prompts, graph structure, tools or source code.
+
+## Lifecycle
+
+```text
+online monitor flags
+-> aggregate recurring weak-evidence / confusion signals
+-> derive bounded EducationPolicy patch
+-> replay the same episode specs under baseline and candidate policies
+-> compare primary quality metrics
+-> reject any regression
+-> human approval
+-> hash-guarded active policy pointer
+```
+
+## Candidate derivation
+
+Current online signals produce bounded changes:
+
+| Signal | Candidate effect |
+|---|---|
+| `weak_evidence` | increase retrieval budget, raise minimum evidence count, normalize an unrealistic evidence-score gate |
+| `learner_confusion` | increase scaffold threshold and hint depth |
+
+The candidate is rejected if there is no safe patch.
+
+## Replay gate
+
+The same episode specs run twice:
+
+```text
+baseline policy
+candidate policy
+```
+
+Primary metrics include:
+
+```text
+episode_pass_rate
+turn_pass_rate
+intent_accuracy
+route_accuracy
+evidence_sufficiency
+average_retrieval_recall
+misconception_state_accuracy
+graph_execution_success
+```
+
+Any regression rejects the candidate.  Ties are also not promoted.  A candidate
+must show explicit improvement before human approval.
+
+## Commands
+
+```bash
+evo-harness education-rsi propose \
+  --monitor-root ./workspace/.evo/education_monitor
+
+evo-harness education-rsi replay <candidate_id> \
+  'evals/education_episodes/*.json'
+
+evo-harness education-rsi status
+evo-harness education-rsi approve <candidate_id> \
+  --approver alice \
+  --reason 'replay shows no regression and improves evidence handling' \
+  --confirm
+
+evo-harness education-rsi active-policy
+```
+
+Use an approved policy:
+
+```bash
+evo-harness tutor turn \
+  --learner-id student-demo \
+  --text '请讲解细胞' \
+  --use-active-education-policy \
+  --education-rsi-root ./.evo/education_rsi
+```

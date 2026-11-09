@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.17
+# EvoHarness Architecture v0.18
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -32,6 +32,8 @@ EvoHarness is a small, auditable agent runtime.
     multi-turn tutoring plans, evidence-quality gates and online monitor scores.
 17. Episode Benchmark Plane: multi-turn scripts, turn-level checks, retrieval
     diagnostics and pass/fail reports.
+18. Education RSI Plane: monitor-derived policy candidates, baseline/candidate
+    replay, regression gates, approval hashes and active policy pointers.
 
 ## Current loop
 

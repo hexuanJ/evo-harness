@@ -1,0 +1,186 @@
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+from evo_harness.education import EducationPolicy
+from evo_harness.education_eval import EducationEpisodeRunner, EpisodeSpec
+from evo_harness.education_rsi import (
+    CANDIDATE_DECISION,
+    EducationPolicyCandidateStore,
+    EducationPolicyReplayRunner,
+    EducationRSIError,
+    compare_policy_replay,
+    derive_education_policy_candidate,
+    sha256_bytes,
+)
+from evo_harness.rag import ingest_directory
+
+
+MATERIAL = """# 细胞
+
+细胞膜控制物质进出。细胞核含有遗传物质。
+"""
+
+
+def make_score(score_id: str, flags: list[str]) -> dict:
+    return {
+        "score_id": score_id,
+        "flags": flags,
+        "interventions": [],
+        "lessons": [],
+        "weighted_score": 0.5,
+        "dimensions": {},
+    }
+
+
+def make_spec(path: Path) -> EpisodeSpec:
+    raw = {
+        "episode_id": "replay-episode-1",
+        "learner_id": "learner-replay-1",
+        "grade_band": "初中生",
+        "turns": [
+            {
+                "turn_id": "ask",
+                "text": "请讲解细胞",
+                "concept": "细胞",
+                "expected_intent": "request_explanation",
+                "expected_graph_id": "edu.rag-explain.graph",
+                "require_evidence": True,
+                "required_evidence_terms": ["细胞膜", "细胞核"],
+            }
+        ],
+    }
+    path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    from evo_harness.education_eval import load_episode_spec
+
+    return load_episode_spec(path)
+
+
+def test_derive_policy_candidate_normalizes_bad_evidence_gate():
+    current = EducationPolicy(
+        min_evidence_score=1000.0,
+        retrieval_top_k=4,
+        min_evidence_count=2,
+    )
+    scores = [
+        make_score("s1", ["weak_evidence"]),
+        make_score("s2", ["weak_evidence", "learner_confusion"]),
+    ]
+    candidate = derive_education_policy_candidate(scores, current_policy=current)
+
+    assert candidate is not None
+    assert candidate.patch["min_evidence_score"] == 1.0
+    assert candidate.patch["retrieval_top_k"] == 6
+    assert candidate.patch["min_evidence_count"] == 3
+    assert candidate.patch["low_mastery"] == 0.5
+    assert candidate.patch["max_hint_depth"] == 3
+    assert candidate.changes["min_evidence_score"]["old"] == 1000.0
+
+
+def test_candidate_without_safe_changes_is_none():
+    candidate = derive_education_policy_candidate([], current_policy=EducationPolicy())
+    assert candidate is None
+
+
+def test_policy_replay_and_comparison(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    materials = workspace / "edu" / "materials"
+    materials.mkdir(parents=True)
+    (materials / "cells.md").write_text(MATERIAL, encoding="utf-8")
+    index_path = workspace / ".evo" / "rag_index.json"
+    ingest_directory(materials, index_path=index_path)
+    spec = make_spec(tmp_path / "episode.json")
+
+    baseline = EducationPolicy(min_evidence_score=1000.0)
+    candidate = EducationPolicy(min_evidence_score=1.0)
+    runner = EducationPolicyReplayRunner(
+        episode_specs=[spec],
+        workspace=workspace,
+        index_path=index_path,
+        reports_root=tmp_path / "replay",
+        baseline_policy=baseline,
+        candidate_policy=candidate,
+    )
+    baseline_metrics, candidate_metrics = asyncio.run(runner.replay())
+
+    assert baseline_metrics["evidence_sufficiency"] == 0.0
+    assert candidate_metrics["evidence_sufficiency"] == 1.0
+    assert baseline_metrics["episode_pass_rate"] == 0.0
+    assert candidate_metrics["episode_pass_rate"] == 1.0
+    improvements, regressions, decision = compare_policy_replay(
+        baseline_metrics,
+        candidate_metrics,
+    )
+    assert "episode_pass_rate" in improvements
+    assert "evidence_sufficiency" in improvements
+    assert regressions == []
+    assert decision == CANDIDATE_DECISION
+
+
+def test_store_approval_and_active_policy_hash_guard(tmp_path: Path):
+    store = EducationPolicyCandidateStore(tmp_path / "store")
+    current = EducationPolicy(min_evidence_score=1000.0)
+    candidate = derive_education_policy_candidate(
+        [make_score("s1", ["weak_evidence"])],
+        current_policy=current,
+    )
+    assert candidate is not None
+    store.propose(candidate)
+    with pytest.raises(EducationRSIError, match="not ready"):
+        store.approve(
+            candidate.candidate_id,
+            approver="alice",
+            reason="not replayed yet",
+            confirm=True,
+        )
+
+
+def test_approval_writes_hash_guarded_active_policy(tmp_path: Path):
+    store = EducationPolicyCandidateStore(tmp_path / "store")
+    current = EducationPolicy(min_evidence_score=1000.0)
+    candidate = derive_education_policy_candidate(
+        [make_score("s1", ["weak_evidence"])],
+        current_policy=current,
+    )
+    assert candidate is not None
+    candidate.status = CANDIDATE_DECISION
+    candidate.decision = CANDIDATE_DECISION
+    report = tmp_path / "replay.json"
+    report.write_text(
+        json.dumps(candidate.to_dict(), ensure_ascii=False),
+        encoding="utf-8",
+    )
+    candidate.replay_report_path = str(report)
+    candidate.replay_report_sha256 = sha256_bytes(report.read_bytes())
+    store.propose(candidate)
+
+    latest, approval = store.approve(
+        candidate.candidate_id,
+        approver="alice",
+        reason="weak-evidence patch is bounded and replay-safe",
+        confirm=True,
+    )
+    active = store.active_policy()
+
+    assert latest["status"] == CANDIDATE_DECISION
+    assert active.min_evidence_score == 1.0
+    assert active.retrieval_top_k == 6
+    assert approval.candidate_policy_sha256
+
+    candidate.status = CANDIDATE_DECISION
+    candidate.decision = CANDIDATE_DECISION
+    report = tmp_path / "replay.json"
+    report.write_text("{}", encoding="utf-8")
+    candidate.replay_report_path = str(report)
+    candidate.replay_report_sha256 = "bad"
+    store.propose(candidate)
+
+    with pytest.raises(EducationRSIError, match="hash mismatch"):
+        store.approve(
+            candidate.candidate_id,
+            approver="alice",
+            reason="bad hash",
+            confirm=True,
+        )

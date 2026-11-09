@@ -33,6 +33,16 @@ from .education_eval import (
     render_episode_report,
     save_episode_report,
 )
+from .education_rsi import (
+    EducationPolicyCandidate,
+    EducationPolicyCandidateStore,
+    EducationPolicyReplayRunner,
+    EducationRSIReplay,
+    candidate_policy_from,
+    compare_policy_replay,
+    derive_education_policy_candidate,
+    render_education_rsi_candidate,
+)
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
 from .executor import ToolExecutor
@@ -981,6 +991,158 @@ async def async_tutor_episode_run(
     print(f"Markdown report: {saved_md}")
 
 
+def load_monitor_scores(monitor_roots: list[Path]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for root in monitor_roots:
+        path = root / "online_scores.jsonl"
+        if not path.exists():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                rows.append(json.loads(line))
+    if not rows:
+        raise ValueError(f"no online monitor scores found in: {monitor_roots}")
+    return rows
+
+
+def education_rsi_propose(
+    *,
+    monitor_roots: list[Path],
+    store_root: Path,
+    baseline_policy_path: Path | None,
+) -> None:
+    rows = load_monitor_scores(monitor_roots)
+    baseline = EducationPolicy()
+    if baseline_policy_path:
+        baseline = EducationPolicy.from_dict(
+            json.loads(baseline_policy_path.read_text(encoding="utf-8"))
+        )
+    candidate = derive_education_policy_candidate(
+        rows,
+        current_policy=baseline,
+        source_label=",".join(str(path) for path in monitor_roots),
+    )
+    if candidate is None:
+        print("No safe education policy candidate derived from monitor scores.")
+        return
+    store = EducationPolicyCandidateStore(store_root)
+    store.propose(candidate)
+    print(render_education_rsi_candidate(candidate))
+
+
+async def async_education_rsi_replay(
+    *,
+    candidate_id: str,
+    episode_patterns: list[str],
+    workspace: Path,
+    index_path: Path,
+    experiment_root: Path,
+    store_root: Path,
+    baseline_policy_path: Path | None,
+) -> None:
+    import glob
+
+    specs: list[Any] = []
+    from .education_eval import load_episode_spec
+
+    for pattern in episode_patterns:
+        for raw_path in sorted(glob.glob(pattern)):
+            specs.append(load_episode_spec(Path(raw_path).resolve()))
+    if not specs:
+        raise ValueError(f"no episode specs matched: {episode_patterns}")
+
+    store = EducationPolicyCandidateStore(store_root)
+    latest = store.latest_candidate(candidate_id)
+    if latest is None:
+        raise ValueError(f"candidate not found: {candidate_id}")
+    baseline_policy = EducationPolicy.from_dict(latest["current_policy"])
+    if baseline_policy_path:
+        baseline_policy = EducationPolicy.from_dict(
+            json.loads(baseline_policy_path.read_text(encoding="utf-8"))
+        )
+    rsi = EducationRSIReplay(
+        monitor_scores=[],
+        episode_specs=specs,
+        workspace=workspace,
+        index_path=index_path,
+        experiment_root=experiment_root / candidate_id,
+        store=store,
+        baseline_policy=baseline_policy,
+    )
+    # The candidate was already proposed; bypass proposal generation and replay
+    # its exact stored patch.  We do this by constructing a detached candidate
+    # and using the store directly.
+    candidate = EducationPolicyCandidate(**latest)
+    replay_runner = EducationPolicyReplayRunner(
+        episode_specs=specs,
+        workspace=workspace,
+        index_path=index_path,
+        reports_root=experiment_root / candidate_id,
+        baseline_policy=baseline_policy,
+        candidate_policy=candidate_policy_from(candidate),
+    )
+    baseline_metrics, candidate_metrics = await replay_runner.replay()
+    improvements, regressions, decision = compare_policy_replay(
+        baseline_metrics,
+        candidate_metrics,
+    )
+    candidate.status = decision
+    candidate.decision = decision
+    candidate.baseline_metrics = baseline_metrics
+    candidate.candidate_metrics = candidate_metrics
+    candidate.improvements = improvements
+    candidate.regressions = regressions
+    report_path = (
+        experiment_root
+        / candidate_id
+        / "replay_report.json"
+    )
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(
+        json.dumps(candidate.to_dict(), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    candidate = store.record_replay(candidate, replay_report_path=report_path)
+    print(render_education_rsi_candidate(candidate))
+
+
+def education_rsi_status(store_root: Path) -> None:
+    store = EducationPolicyCandidateStore(store_root)
+    output = {
+        "candidates": store.candidates(),
+        "approvals": store.approvals(),
+        "active_policy": json.loads(
+            store.active_policy_path.read_text(encoding="utf-8")
+        )
+        if store.active_policy_path.exists()
+        else None,
+    }
+    print(json.dumps(output, ensure_ascii=False, indent=2, default=str))
+
+
+def education_rsi_approve(
+    candidate_id: str,
+    approver: str,
+    reason: str,
+    store_root: Path,
+    confirm: bool,
+) -> None:
+    store = EducationPolicyCandidateStore(store_root)
+    proposal, approval = store.approve(
+        candidate_id,
+        approver=approver,
+        reason=reason,
+        confirm=confirm,
+    )
+    print(render_education_rsi_candidate(EducationPolicyCandidate(**proposal)))
+    print(json.dumps(approval.to_dict(), ensure_ascii=False, indent=2))
+
+
+def education_rsi_active_policy(store_root: Path) -> None:
+    policy = EducationPolicyCandidateStore(store_root).active_policy()
+    print(json.dumps(policy.to_dict(), ensure_ascii=False, indent=2))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="evo-harness")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1349,6 +1511,14 @@ def main() -> None:
     tutor_turn_parser.add_argument(
         "--cost-config",
     )
+    tutor_turn_parser.add_argument(
+        "--use-active-education-policy",
+        action="store_true",
+    )
+    tutor_turn_parser.add_argument(
+        "--education-rsi-root",
+        default="./.evo/education_rsi",
+    )
     tutor_status_parser = tutor_sub.add_parser(
         "status",
         help="Show learner memory events and online monitor scores",
@@ -1410,6 +1580,97 @@ def main() -> None:
     )
     tutor_episode_parser.add_argument(
         "--cost-config",
+    )
+    tutor_episode_parser.add_argument(
+        "--use-active-education-policy",
+        action="store_true",
+    )
+    tutor_episode_parser.add_argument(
+        "--education-rsi-root",
+        default="./.evo/education_rsi",
+    )
+
+    education_rsi_parser = sub.add_parser(
+        "education-rsi",
+        help="Replay and approve education policy improvement candidates",
+    )
+    education_rsi_sub = education_rsi_parser.add_subparsers(
+        dest="education_rsi_command", required=True
+    )
+    education_rsi_propose_parser = education_rsi_sub.add_parser(
+        "propose",
+        help="Derive a bounded education policy patch from online monitor flags",
+    )
+    education_rsi_propose_parser.add_argument(
+        "--monitor-root",
+        action="append",
+        default=["./workspace/.evo/education_monitor"],
+    )
+    education_rsi_propose_parser.add_argument(
+        "--baseline-policy",
+    )
+    education_rsi_propose_parser.add_argument(
+        "--store-root",
+        default="./.evo/education_rsi",
+    )
+    education_rsi_replay_parser = education_rsi_sub.add_parser(
+        "replay",
+        help="Replay all matching episodes under baseline and candidate policies",
+    )
+    education_rsi_replay_parser.add_argument("candidate_id")
+    education_rsi_replay_parser.add_argument(
+        "episode_patterns",
+        nargs="+",
+    )
+    education_rsi_replay_parser.add_argument(
+        "--workspace",
+        default="./workspace",
+    )
+    education_rsi_replay_parser.add_argument(
+        "--index-path",
+        default="./workspace/.evo/rag_index.json",
+    )
+    education_rsi_replay_parser.add_argument(
+        "--experiment-root",
+        default="./.evo/education_rsi_experiments",
+    )
+    education_rsi_replay_parser.add_argument(
+        "--store-root",
+        default="./.evo/education_rsi",
+    )
+    education_rsi_replay_parser.add_argument(
+        "--baseline-policy",
+    )
+    education_rsi_status_parser = education_rsi_sub.add_parser(
+        "status",
+        help="Show candidates, approvals and active education policy",
+    )
+    education_rsi_status_parser.add_argument(
+        "--store-root",
+        default="./.evo/education_rsi",
+    )
+    education_rsi_approve_parser = education_rsi_sub.add_parser(
+        "approve",
+        help="Approve a non-regressive replayed candidate",
+    )
+    education_rsi_approve_parser.add_argument("candidate_id")
+    education_rsi_approve_parser.add_argument("--approver", required=True)
+    education_rsi_approve_parser.add_argument("--reason", required=True)
+    education_rsi_approve_parser.add_argument(
+        "--store-root",
+        default="./.evo/education_rsi",
+    )
+    education_rsi_approve_parser.add_argument(
+        "--confirm",
+        action="store_true",
+    )
+    education_rsi_active_parser = education_rsi_sub.add_parser(
+        "active-policy",
+        help="Show the active approved education policy",
+    )
+    education_rsi_active_parser.add_argument(
+        "--store-root",
+        default="./.evo/education_rsi",
     )
 
     graph_parser = sub.add_parser("graph", help="Run explicit business graphs")
@@ -1888,9 +2149,15 @@ def main() -> None:
                         index_path=Path(args.index_path).resolve(),
                         profile_root=Path(args.profile_root).resolve(),
                         monitor_root=Path(args.monitor_root).resolve(),
-                        policy=EducationPolicy(
-                            min_evidence_count=args.min_evidence_count,
-                            retrieval_top_k=args.retrieval_top_k,
+                        policy=(
+                            EducationPolicyCandidateStore(
+                                Path(args.education_rsi_root).resolve()
+                            ).active_policy()
+                            if args.use_active_education_policy
+                            else EducationPolicy(
+                                min_evidence_count=args.min_evidence_count,
+                                retrieval_top_k=args.retrieval_top_k,
+                            )
                         ),
                         execute=args.execute,
                         model_routing=args.model_routing,
@@ -1912,14 +2179,65 @@ def main() -> None:
                         profile_root=Path(args.profile_root).resolve(),
                         monitor_root=Path(args.monitor_root).resolve(),
                         reports_dir=Path(args.reports_dir).resolve(),
-                        policy=EducationPolicy(
-                            min_evidence_count=args.min_evidence_count,
-                            retrieval_top_k=args.retrieval_top_k,
+                        policy=(
+                            EducationPolicyCandidateStore(
+                                Path(args.education_rsi_root).resolve()
+                            ).active_policy()
+                            if args.use_active_education_policy
+                            else EducationPolicy(
+                                min_evidence_count=args.min_evidence_count,
+                                retrieval_top_k=args.retrieval_top_k,
+                            )
                         ),
                         model_routing=args.model_routing,
                         cost_config=args.cost_config,
                     )
                 )
+        except (FileNotFoundError, ValueError) as exc:
+            parser.error(str(exc))
+
+    if args.command == "education-rsi":
+        try:
+            if args.education_rsi_command == "propose":
+                education_rsi_propose(
+                    monitor_roots=[
+                        Path(item).resolve() for item in args.monitor_root
+                    ],
+                    store_root=Path(args.store_root).resolve(),
+                    baseline_policy_path=(
+                        Path(args.baseline_policy).resolve()
+                        if args.baseline_policy
+                        else None
+                    ),
+                )
+            elif args.education_rsi_command == "replay":
+                asyncio.run(
+                    async_education_rsi_replay(
+                        candidate_id=args.candidate_id,
+                        episode_patterns=args.episode_patterns,
+                        workspace=Path(args.workspace).resolve(),
+                        index_path=Path(args.index_path).resolve(),
+                        experiment_root=Path(args.experiment_root).resolve(),
+                        store_root=Path(args.store_root).resolve(),
+                        baseline_policy_path=(
+                            Path(args.baseline_policy).resolve()
+                            if args.baseline_policy
+                            else None
+                        ),
+                    )
+                )
+            elif args.education_rsi_command == "status":
+                education_rsi_status(Path(args.store_root).resolve())
+            elif args.education_rsi_command == "approve":
+                education_rsi_approve(
+                    args.candidate_id,
+                    approver=args.approver,
+                    reason=args.reason,
+                    store_root=Path(args.store_root).resolve(),
+                    confirm=args.confirm,
+                )
+            elif args.education_rsi_command == "active-policy":
+                education_rsi_active_policy(Path(args.store_root).resolve())
         except (FileNotFoundError, ValueError) as exc:
             parser.error(str(exc))
 

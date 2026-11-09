@@ -105,3 +105,20 @@ average retrieval recall = 1.0
 This is an offline control-plane benchmark, not a claim about full LLM teaching
 quality.  Add `--execute-graph` behaviour through episode specs to score real
 model outputs.
+
+## Policy self-improvement
+
+v0.18 closes the loop from online monitor to policy candidate:
+
+```text
+online score flags
+-> bounded education policy patch
+-> baseline/candidate episode replay
+-> primary metric regression gate
+-> human approval
+-> hash-guarded active policy pointer
+```
+
+This is intentionally conservative.  If replayed episodes already pass and the
+policy patch does not improve a measurable metric, the candidate is recorded as
+`tie_no_promotion` rather than adopted.
