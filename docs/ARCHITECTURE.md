@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.18
+# EvoHarness Architecture v0.19
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -34,6 +34,9 @@ EvoHarness is a small, auditable agent runtime.
     diagnostics and pass/fail reports.
 18. Education RSI Plane: monitor-derived policy candidates, baseline/candidate
     replay, regression gates, approval hashes and active policy pointers.
+19. Education Output Review Plane: post-execution extraction of the final
+    explanation/worksheet, planner terminology contract and tool errors, followed
+    by deterministic pedagogical review before an online score is persisted.
 
 ## Current loop
 
@@ -68,3 +71,5 @@ User task
 3. Signed approval payloads and external approval-service integration.
 4. Generalize RSI candidate patches to skill prompts and graph definitions.
 5. Semantic/LLM-judge checks behind the deterministic verifier gate.
+6. Teacher-facing semantic rubric for clarity, misconception handling, grade
+   fit and encouragement of student thinking.

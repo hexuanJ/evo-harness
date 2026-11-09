@@ -122,3 +122,29 @@ online score flags
 This is intentionally conservative.  If replayed episodes already pass and the
 policy patch does not improve a measurable metric, the candidate is recorded as
 `tie_no_promotion` rather than adopted.
+
+## v0.19 output review and execution-order correction
+
+The online monitor previously scored a routing plan before graph execution.
+That could make an offline control-plane result look healthy even when the final
+model artefact was missing, ungrounded, structurally incomplete, or padded.
+EvoHarness now reviews the executed artefact first.
+
+For explanations the deterministic review checks:
+
+- all five teaching sections;
+- terms planned as `essential_terms`;
+- explicitly labelled analogy;
+- misconception section;
+- 300–650 character bounds;
+- a conservative grade-band readability proxy;
+- weak-evidence unsupported-risk;
+- forbidden terms when supplied.
+
+For quizzes it checks `题目`, `答案`, `解析`, planned `covered_terms`, the
+350-character lower bound and forbidden terms.  The review is deliberately hard
+and deterministic; it is not an LLM judge and does not claim to measure all
+teaching semantics.
+
+The episode report now records `output_contract_pass_rate`.  This prevents a
+completed graph from being treated as a pedagogically acceptable answer.

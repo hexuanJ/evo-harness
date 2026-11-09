@@ -1,4 +1,4 @@
-# EvoHarness v0.18
+# EvoHarness v0.19
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -239,6 +239,30 @@ evo-harness education-rsi approve <candidate_id> \
 ```
 
 candidate 只允许小范围调整教学阈值，例如 retrieval top-k、最低证据数、低掌握度阈值和最大提示深度。系统会在同一批教育 episode 下重放 baseline / candidate，任何 episode pass rate、route accuracy、evidence sufficiency、retrieval recall 等指标回退都会拒绝。通过重放的候选也仍需人工审批，再写入带哈希校验的 active policy pointer。
+
+## v0.19 教育输出评审与真实执行后监控
+
+本轮修复一个关键控制面缺陷：`tutor turn` 之前先产出 monitor 分数，再执行 Graph，
+导致在线评分看不到真实讲解、工作表、工具错误和术语覆盖。现在执行顺序变为：
+
+```text
+learner turn -> intent/routing -> evidence gate -> graph execution
+-> extract final artefact / planner contract / tool errors
+-> deterministic education output review
+-> online monitor score -> persistent trace/score
+```
+
+教育输出评审会检查讲解/练习的核心结构、planner 传递的关键术语覆盖率、禁用术语、
+长度边界、类比是否显式标注、误解是否处理、学段可读性代理指标和弱证据下的
+unsupported risk。评审结果会回灌 online monitor，生成 `weak_grounding`、
+`poor_pedagogical_structure`、`underdeveloped_answer`、`incomplete_teaching_moves`
+等 flag，并输出可重放的 lesson。episode benchmark 新增
+`output_contract_pass_rate`，不再只用“Graph completed”代表教学质量。
+
+当前 113 项测试通过；3 个内置 episode 在离线控制面下保持 `3/3 episodes`、
+`6/6 turns`、retrieval recall `1.0` 和 output contract pass rate `1.0`。
+注意：这些 episode 结果仍是控制面回归；真实教学语义仍需要 teacher rubric /
+LLM judge 和带真实学生反馈的数据验证。
 
 ## v0.17 教育 Episode Benchmark
 

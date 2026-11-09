@@ -21,7 +21,7 @@
 | Education quality | Generic QA only | Material-grounded benchmark with structure, terms, audience and safety checks |
 | Retrieval | Whole-file material reads | Deterministic local BM25 chunks with citations and untrusted framing |
 | Self improvement | Manual changes after eval | Candidate patches, isolated A/B, approval hashes and active pointers |
-| Education multi-turn | One-shot graph execution | Learner memory, intent router, pedagogical policy, online monitor and interventions |
+| Education multi-turn | One-shot graph execution | Learner memory, intent router, pedagogical policy, post-execution output review and online monitor |
 
 ## New event contract
 
@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.18 result: **107 passed**.
+v0.19 result: **113 passed**.
 
 Additional real-model regression after the changes:
 
@@ -83,8 +83,8 @@ Additional real-model regression after the changes:
 | EduHarness-Bench v0.14 | 12/12 cases; 188/188 hard checks |
 | RAG real graph run | `retrieve_material -> planner -> writer` completed |
 | RSI real runs | 1 explanation candidate and 3 quiz candidates marked for human review |
-| Tutor end-to-end smoke | RAG retrieve -> planner -> writer completed; 4,576 tokens |
-| Education episode benchmark | 3/3 episodes; 6/6 turns passed offline |
+| Tutor end-to-end smoke | RAG retrieve -> planner -> writer -> post-execution review completed; 2,622 tokens; review passed |
+| Education episode benchmark | 3/3 episodes; 6/6 turns passed offline; output contract pass rate 1.0 |
 | Education policy RSI demo | bounded candidate replayed; correctly rejected as tie without improvement |
 | Retrieval diagnostics | query expansion, RRF fusion, required-term recall and term fallback tested |
 
@@ -115,8 +115,8 @@ score improvement.
    Routing promotion is complete first; the same gate should be generalized to
    prompt/skill patches.
 4. **Semantic verifier**  
-   Current business checks are deterministic; LLM/human rubric scoring is not
-   yet part of the promotion gate.
+   Current business and output reviews are deterministic; teacher/LLM rubric
+   scoring is not yet part of the promotion gate.
 5. **Shadow routing**  
    Paired eval A/B is implemented. Production shadow traffic is not.
 6. **Education cost/quality frontier**  
@@ -127,21 +127,16 @@ score improvement.
    RAG execution and citations are implemented, but recall@k and citation
    accuracy metrics are not yet benchmarked.
 8. **RSI patch scope**  
-   Candidate patches currently cover focus terms only; skill prompts and graph
-   definitions still require manual edits before the same approval flow can be
-   generalized.
-9. **Retrieval evaluation**  
-   RAG execution and citations are implemented, but recall@k and citation
-   accuracy metrics are not yet benchmarked.
-10. **Tutoring execution benchmark**  
-    Multi-turn control-plane episodes are implemented.  Real model output and
-    learner-simulator episodes still need a larger scored benchmark.
-11. **Intent classifier**  
-    Deterministic router is testable but does not yet cover open-world phrasing.
-
-9. **Education RSI scope**  
    Policy threshold replay is implemented; prompt, verifier and graph-structure
    candidates still need the same replay and approval contract.
-10. **Historical replay volume**  
+9. **Tutoring execution benchmark**
+   Multi-turn control-plane episodes are implemented. Real model output and
+   learner-simulator episodes still need a larger scored benchmark.
+10. **Intent classifier**
+    Deterministic router is testable but does not yet cover open-world phrasing.
+11. **Historical replay volume**
     Current demo uses built-in episodes; recurring online traffic should build a
     larger replay pool before approving policy changes.
+12. **Learner privacy**
+    Profiles are local and memory events are append-only, but retention,
+    export/deletion and guardian-consent workflows are not production-complete.

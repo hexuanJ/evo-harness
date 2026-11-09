@@ -23,6 +23,7 @@ from .education import (
     LearnerMemoryStore,
 )
 from .education_monitor import EducationOnlineMonitor
+from .education_evaluator import review_education_output
 from .rag import rag_search
 
 
@@ -71,6 +72,7 @@ class TurnEvaluation:
     interventions: list[str]
     memory_updates: list[dict[str, Any]]
     online_score: dict[str, Any]
+    output_review: dict[str, Any] | None
     graph_result: dict[str, Any] | None
     checks: dict[str, bool]
     passed: bool
@@ -248,6 +250,7 @@ class EducationEpisodeRunner:
             final_text = ""
             grounded_terms: list[str] = []
             tool_errors = 0
+            output_review = None
             graph_success = True
             if turn_spec.execute_graph and self.graph_executor is not None and plan.graph_id:
                 raw = await self.graph_executor(plan.graph_id, plan.graph_inputs)
@@ -256,6 +259,15 @@ class EducationEpisodeRunner:
                 grounded_terms = [str(item) for item in raw.get("grounded_terms", [])]
                 tool_errors = int(raw.get("tool_errors", 0))
                 graph_success = raw.get("status") == "completed"
+                output_review = review_education_output(
+                    plan=plan,
+                    final_text=final_text,
+                    evidence_terms=grounded_terms,
+                    required_terms=(
+                        [str(item) for item in raw.get("required_terms", [])]
+                        or turn_spec.required_evidence_terms
+                    ),
+                )
 
             score = monitor.score(
                 turn,
@@ -263,6 +275,7 @@ class EducationEpisodeRunner:
                 final_text=final_text,
                 grounded_terms=grounded_terms,
                 tool_errors=tool_errors,
+                output_review=output_review,
             )
             profile = memory.load(spec.learner_id)
             expected_interventions_ok = all(
@@ -307,6 +320,9 @@ class EducationEpisodeRunner:
                 "monitor_score_correct": (
                     score.weighted_score >= turn_spec.min_monitor_score
                 ),
+                "output_contract_correct": (
+                    output_review is None or output_review.passed
+                ),
                 "graph_execution_correct": (
                     not turn_spec.execute_graph
                     or (graph_result is not None and graph_success)
@@ -332,6 +348,9 @@ class EducationEpisodeRunner:
                     interventions=plan.interventions,
                     memory_updates=plan.memory_updates,
                     online_score=score.to_dict(),
+                    output_review=(
+                        output_review.to_dict() if output_review else None
+                    ),
                     graph_result=graph_result,
                     checks=checks,
                     passed=passed,
@@ -360,6 +379,9 @@ class EducationEpisodeRunner:
         graph_successes = sum(
             item.checks["graph_execution_correct"] for item in turn_results
         )
+        output_contract_passes = sum(
+            item.checks["output_contract_correct"] for item in turn_results
+        )
         metrics = {
             "intent_accuracy": intent_correct / len(turn_results),
             "route_accuracy": route_correct / len(turn_results),
@@ -375,6 +397,7 @@ class EducationEpisodeRunner:
             "misconception_state_accuracy": misconception_resolutions
             / len(turn_results),
             "graph_execution_success": graph_successes / len(turn_results),
+            "output_contract_pass_rate": output_contract_passes / len(turn_results),
             "turn_pass_rate": passed_turns / len(turn_results),
         }
         passed = passed_turns == len(turn_results)

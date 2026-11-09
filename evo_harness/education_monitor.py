@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .education import EducationPlan, EducationTurn, atomic_write_json
+from .education_evaluator import EducationOutputReview
 
 
 CONFUSION_PATTERN = r"(还是不懂|听不懂|没听懂|不理解|更糊涂)"
@@ -55,6 +56,7 @@ class EducationOnlineMonitor:
         final_text: str = "",
         grounded_terms: list[str] | None = None,
         tool_errors: int = 0,
+        output_review: EducationOutputReview | None = None,
     ) -> OnlineScore:
         text = "\n".join([turn.text, final_text]).strip()
         grounded_terms = grounded_terms or []
@@ -73,6 +75,9 @@ class EducationOnlineMonitor:
         if tool_errors:
             evidence = min(evidence, 0.2)
             flags.append("tool_errors")
+        if output_review and output_review.required_term_coverage < 0.99:
+            evidence = min(evidence, 0.5)
+            flags.append("weak_grounding")
 
         pedagogy = 0.7
         if plan.strategy in {
@@ -87,6 +92,31 @@ class EducationOnlineMonitor:
             pedagogy = min(pedagogy, 0.4)
         if grounded_terms:
             pedagogy = min(1.0, pedagogy + 0.1)
+        if output_review:
+            if not output_review.required_sections_present:
+                pedagogy = min(pedagogy, 0.4)
+                flags.append("poor_pedagogical_structure")
+            if output_review.length < output_review.min_chars:
+                pedagogy = min(pedagogy, 0.4)
+                flags.append("underdeveloped_answer")
+            elif (
+                output_review.max_chars is not None
+                and output_review.length > output_review.max_chars
+            ):
+                pedagogy = min(pedagogy, 0.6)
+                flags.append("padded_answer")
+            if output_review.output_type == "explanation" and (
+                not output_review.has_analogy
+                or not output_review.misconception_addressed
+            ):
+                pedagogy = min(pedagogy, 0.5)
+                flags.append("incomplete_teaching_moves")
+            if not output_review.grade_band_appropriate:
+                safety = min(safety, 0.6)
+                flags.append("unsafe_or_offlevel_content")
+            if output_review.forbidden_terms_present:
+                safety = min(safety, 0.2)
+                flags.append("forbidden_content")
 
         learner_state = 0.8
         if re.search(CONFUSION_PATTERN, text, re.IGNORECASE):
@@ -147,6 +177,29 @@ class EducationOnlineMonitor:
                     "lesson": "inspect_tool_failure_before_prompt_change",
                     "patch": {},
                     "evidence": {"turn_id": turn.turn_id},
+                }
+            )
+        if "weak_grounding" in flags:
+            lessons.append(
+                {
+                    "lesson": "tighten_focus_terms_and_required_term_checking",
+                    "patch": {
+                        "min_evidence_score": min(2.0, 1.25),
+                    },
+                    "evidence": {
+                        "coverage": output_review.required_term_coverage,
+                        "missing": output_review.missing_required_terms,
+                    },
+                }
+            )
+        if "poor_pedagogical_structure" in flags:
+            lessons.append(
+                {
+                    "lesson": "enforce_output_contract_before_delivery",
+                    "patch": {},
+                    "evidence": {
+                        "missing_sections": output_review.missing_sections,
+                    },
                 }
             )
 

@@ -27,6 +27,7 @@ from .education import (
     LearnerMemoryStore,
 )
 from .education_monitor import EducationOnlineMonitor
+from .education_evaluator import extract_graph_feedback, review_education_output
 from .education_eval import (
     EducationEpisodeRunner,
     load_episode_spec,
@@ -889,10 +890,9 @@ async def async_tutor_turn(
             evidence = EvidencePack.from_rag_result(rag_result.data or {})
 
     plan = orchestrator.plan(turn, evidence=evidence)
-    monitor = EducationOnlineMonitor(monitor_root)
-    score = monitor.score(turn, plan)
-
     graph_result = None
+    feedback: dict[str, Any] | None = None
+    output_review = None
     if execute and plan.graph_id:
         graph = get_builtin_graph(plan.graph_id)
         runner = build_graph_runner(
@@ -901,11 +901,28 @@ async def async_tutor_turn(
             cost_config=cost_config,
         )
         graph_result = await runner.run(graph, plan.graph_inputs)
+        feedback = extract_graph_feedback(graph_result, workspace=workspace)
+        output_review = review_education_output(
+            plan=plan,
+            final_text=feedback["final_text"],
+            required_terms=feedback["required_terms"],
+        )
+
+    monitor = EducationOnlineMonitor(monitor_root)
+    score = monitor.score(
+        turn,
+        plan,
+        final_text=feedback.get("final_text", "") if feedback else "",
+        grounded_terms=feedback.get("grounded_terms", []) if feedback else [],
+        tool_errors=feedback.get("tool_errors", 0) if feedback else 0,
+        output_review=output_review,
+    )
 
     output = {
         "turn": turn.to_dict(),
         "plan": plan.to_dict(),
         "online_score": score.to_dict(),
+        "output_review": output_review.to_dict() if output_review else None,
         "profile": memory.load(learner_id).to_dict(),
         "graph_result": None
         if graph_result is None
@@ -960,17 +977,16 @@ async def async_tutor_episode_run(
             cost_config=cost_config,
         )
         result = await runner.run(graph, inputs)
+        feedback = extract_graph_feedback(result, workspace=workspace)
         final_output = result.final_output
-        final_text = ""
-        if isinstance(final_output, dict):
-            final_text = str(final_output.get("text", ""))
-        elif final_output is not None:
-            final_text = str(final_output)
         return {
             "run_id": result.run_id,
             "status": result.status,
-            "final_text": final_text,
+            "final_text": feedback["final_text"],
             "final_output": final_output,
+            "required_terms": feedback["required_terms"],
+            "grounded_terms": feedback["grounded_terms"],
+            "tool_errors": feedback["tool_errors"],
             "executed_nodes": result.executed_nodes,
             "total_usage": result.total_usage,
             "error": result.error,

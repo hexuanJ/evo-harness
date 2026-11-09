@@ -7,6 +7,7 @@ from evo_harness.education import (
     LearnerMemoryStore,
 )
 from evo_harness.education_monitor import EducationOnlineMonitor
+from evo_harness.education_evaluator import review_education_output
 
 
 def make_plan(tmp_path: Path) -> EducationPlan:
@@ -51,5 +52,34 @@ def test_monitor_detects_confusion_and_simplification(tmp_path: Path):
     assert "simplify_language" in score.interventions
     assert any(
         lesson["lesson"] == "prefer_scaffold_before_full_explanation"
+        for lesson in score.lessons
+    )
+
+
+def test_monitor_ingests_post_execution_output_review(tmp_path: Path):
+    memory = LearnerMemoryStore(tmp_path / "memory")
+    orchestrator = EducationSessionOrchestrator(memory=memory)
+    turn = EducationTurn(learner_id="l1", text="请讲解细胞", concept="细胞")
+    plan = orchestrator.plan(turn, evidence=EvidencePack())
+    bad_review = review_education_output(
+        plan=plan,
+        final_text="细胞。",
+        required_terms=["细胞膜", "细胞核"],
+    )
+    monitor = EducationOnlineMonitor(tmp_path / "monitor")
+    score = monitor.score(
+        turn,
+        plan,
+        final_text="细胞。",
+        output_review=bad_review,
+    )
+    assert "weak_grounding" in score.flags
+    assert "poor_pedagogical_structure" in score.flags
+    assert "underdeveloped_answer" in score.flags
+    assert "incomplete_teaching_moves" in score.flags
+    assert score.dimensions["evidence"] <= 0.5
+    assert score.dimensions["pedagogy"] <= 0.4
+    assert any(
+        lesson["lesson"] == "tighten_focus_terms_and_required_term_checking"
         for lesson in score.lessons
     )

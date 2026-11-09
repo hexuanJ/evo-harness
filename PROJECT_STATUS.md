@@ -558,3 +558,24 @@ python3 scripts/check_env.py
 - A real demo correctly rejected a candidate as `tie_no_promotion` when current
   episodes already passed and candidate policy produced no measurable gain.
 - Tests increased from 102 to 107.
+
+## v0.19 Education Output Review and Post-Execution Monitoring
+
+- Fixed `tutor turn` ordering so graph execution precedes online scoring.
+- Added `EducationOutputReview` for deterministic post-execution review.
+- Extracted the real final explanation or worksheet from graph output.
+- Extracted planner terminology contracts from `essential_terms` and
+  `covered_terms`.
+- Counted failed tool observations from graph JSONL traces.
+- Checked explanation sections, quiz sections, required term coverage,
+  forbidden terms, length bounds, labelled analogy, misconception handling,
+  grade-band proxy and weak-evidence unsupported risk.
+- Fed output review back into online monitor flags, dimensions and lessons.
+- Added `output_contract_pass_rate` to education episode metrics.
+- Added 6 tests covering valid/invalid contracts, graph feedback extraction,
+  execution ordering, monitor ingestion and episode regression.
+- Current regression: 113 tests passed.
+- Current offline episodes: 3/3 episodes, 6/6 turns, retrieval recall 1.0,
+  output contract pass rate 1.0.
+- Real `tutor turn --execute` smoke: RAG graph completed with 2,622 tokens;
+  output review passed with required-term coverage 1.0 and monitor score 0.91.

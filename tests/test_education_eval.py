@@ -69,3 +69,55 @@ def test_education_episode_runner_scores_memory_and_retrieval(tmp_path: Path):
     assert result.metrics["intent_accuracy"] == 1.0
     assert result.metrics["average_retrieval_recall"] == 1.0
     assert "Episode passed: `True`" in render_episode_report(result)
+
+
+def test_education_episode_checks_post_execution_output_contract(tmp_path: Path):
+    workspace = tmp_path / "workspace"
+    materials = workspace / "edu" / "materials"
+    materials.mkdir(parents=True)
+    (materials / "cells.md").write_text(MATERIAL, encoding="utf-8")
+    index_path = workspace / ".evo" / "rag_index.json"
+    ingest_directory(materials, index_path=index_path)
+    spec_path = tmp_path / "episode.json"
+    spec_path.write_text(
+        json.dumps(
+            {
+                "episode_id": "episode-output",
+                "learner_id": "learner-output",
+                "grade_band": "初中生",
+                "turns": [
+                    {
+                        "turn_id": "ask",
+                        "text": "请讲解细胞",
+                        "concept": "细胞",
+                        "execute_graph": True,
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    async def bad_graph_executor(graph_id: str, inputs: dict) -> dict:
+        return {
+            "status": "completed",
+            "final_text": "细胞。",
+            "required_terms": ["细胞膜", "细胞核"],
+            "grounded_terms": [],
+            "tool_errors": 0,
+            "executed_nodes": ["education_writer"],
+        }
+
+    runner = EducationEpisodeRunner(
+        workspace=workspace,
+        index_path=index_path,
+        profile_root=tmp_path / "profiles",
+        monitor_root=tmp_path / "monitor",
+        graph_executor=bad_graph_executor,
+    )
+    result = asyncio.run(runner.run(load_episode_spec(spec_path)))
+    assert result.metrics["output_contract_pass_rate"] == 0.0
+    assert result.turns[0].checks["output_contract_correct"] is False
+    assert result.turns[0].output_review is not None
+    assert result.turns[0].output_review["missing_sections"]
