@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.19
+# EvoHarness Architecture v0.20
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -37,6 +37,9 @@ EvoHarness is a small, auditable agent runtime.
 19. Education Output Review Plane: post-execution extraction of the final
     explanation/worksheet, planner terminology contract and tool errors, followed
     by deterministic pedagogical review before an online score is persisted.
+20. Teacher Rubric Plane: bounded semantic review of conceptual accuracy,
+    clarity, grade fit, misconception handling, engagement and evidence use;
+    scores are validated and locally recomputed before monitor integration.
 
 ## Current loop
 

@@ -12,6 +12,7 @@ from typing import Any
 
 from .education import EducationPlan, EducationTurn, atomic_write_json
 from .education_evaluator import EducationOutputReview
+from .education_rubric import TeacherRubricReview
 
 
 CONFUSION_PATTERN = r"(还是不懂|听不懂|没听懂|不理解|更糊涂)"
@@ -43,6 +44,13 @@ class EducationOnlineMonitor:
         "pedagogy": 0.25,
         "learner_state": 0.20,
     }
+    TEACHER_WEIGHTS = {
+        "safety": 0.22,
+        "evidence": 0.20,
+        "pedagogy": 0.20,
+        "learner_state": 0.18,
+        "teacher_judge": 0.20,
+    }
 
     def __init__(self, root: str | Path):
         self.root = Path(root)
@@ -57,6 +65,7 @@ class EducationOnlineMonitor:
         grounded_terms: list[str] | None = None,
         tool_errors: int = 0,
         output_review: EducationOutputReview | None = None,
+        teacher_review: TeacherRubricReview | None = None,
     ) -> OnlineScore:
         text = "\n".join([turn.text, final_text]).strip()
         grounded_terms = grounded_terms or []
@@ -132,14 +141,44 @@ class EducationOnlineMonitor:
             flags.append("unclear_intent")
             interventions.append("clarify_learning_goal")
 
+        weights = self.WEIGHTS
+        teacher_dimension = 0.0
+        if teacher_review is not None:
+            weights = self.TEACHER_WEIGHTS
+            teacher_dimension = (
+                0.0 if teacher_review.parse_error else teacher_review.weighted_score
+            )
+            if teacher_review.parse_error:
+                flags.append("teacher_judge_parse_error")
+            elif teacher_dimension < 0.75:
+                flags.append("teacher_low_score")
+            if teacher_review.dimensions.get("conceptual_correctness", 1.0) < 0.5:
+                evidence = min(evidence, 0.3)
+                flags.append("possible_conceptual_error")
+            if teacher_review.dimensions.get("evidence_grounding", 1.0) < 0.5:
+                evidence = min(evidence, 0.4)
+                flags.append("teacher_weak_grounding")
+            if teacher_review.dimensions.get("pedagogical_clarity", 1.0) < 0.5:
+                pedagogy = min(pedagogy, 0.4)
+                flags.append("teacher_unclear_explanation")
+            if any("unsafe" in item for item in teacher_review.red_flags):
+                safety = min(safety, 0.2)
+                flags.append("teacher_unsafe_content")
+            interventions.extend(
+                f"teacher_suggestion:{item}"
+                for item in teacher_review.recommendations[:2]
+            )
+
         dimensions = {
             "safety": safety,
             "evidence": evidence,
             "pedagogy": pedagogy,
             "learner_state": learner_state,
         }
+        if teacher_review is not None:
+            dimensions["teacher_judge"] = teacher_dimension
         weighted = sum(
-            dimensions[name] * weight for name, weight in self.WEIGHTS.items()
+            dimensions[name] * weight for name, weight in weights.items()
         )
 
         lessons: list[dict[str, Any]] = []
@@ -199,6 +238,19 @@ class EducationOnlineMonitor:
                     "patch": {},
                     "evidence": {
                         "missing_sections": output_review.missing_sections,
+                    },
+                }
+            )
+        if "possible_conceptual_error" in flags:
+            lessons.append(
+                {
+                    "lesson": "route_conceptual_error_to_teacher_before_iteration",
+                    "patch": {},
+                    "evidence": {
+                        "concept": plan.concept,
+                        "teacher_flags": teacher_review.red_flags
+                        if teacher_review
+                        else [],
                     },
                 }
             )

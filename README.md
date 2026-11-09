@@ -1,4 +1,4 @@
-# EvoHarness v0.19
+# EvoHarness v0.20
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -239,6 +239,19 @@ evo-harness education-rsi approve <candidate_id> \
 ```
 
 candidate 只允许小范围调整教学阈值，例如 retrieval top-k、最低证据数、低掌握度阈值和最大提示深度。系统会在同一批教育 episode 下重放 baseline / candidate，任何 episode pass rate、route accuracy、evidence sufficiency、retrieval recall 等指标回退都会拒绝。通过重放的候选也仍需人工审批，再写入带哈希校验的 active policy pointer。
+
+## v0.20 教师 Rubric 语义评审
+
+在 v0.19 硬校验之后，新增可审计的 `TeacherRubricJudge`。它用六个教研维度评审
+最终讲解：conceptual correctness、pedagogical clarity、grade-band fit、
+misconception handling、learner engagement 和 evidence grounding。系统会对
+模型返回的每个维度做范围校验，并本地重算 weighted score；模型不能直接给总分。
+学生输入、Agent 输出和 hard review 都被显式框定为数据而非指令，评审结果写入
+append-only JSONL，再回灌 online monitor 和 episode benchmark。
+
+真实细胞讲解 smoke 通过硬校验和教师评审：teacher score `0.845`，
+conceptual correctness `0.9`，evidence grounding `0.8`，monitor score `0.893`，
+无 red flag，总计 `3,031` tokens。这只是单例 smoke，不是语义 benchmark 结论。
 
 ## v0.19 教育输出评审与真实执行后监控
 

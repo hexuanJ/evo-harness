@@ -21,7 +21,7 @@
 | Education quality | Generic QA only | Material-grounded benchmark with structure, terms, audience and safety checks |
 | Retrieval | Whole-file material reads | Deterministic local BM25 chunks with citations and untrusted framing |
 | Self improvement | Manual changes after eval | Candidate patches, isolated A/B, approval hashes and active pointers |
-| Education multi-turn | One-shot graph execution | Learner memory, intent router, pedagogical policy, post-execution output review and online monitor |
+| Education multi-turn | One-shot graph execution | Learner memory, intent router, pedagogical policy, post-execution output review, online monitor and advisory teacher rubric |
 
 ## New event contract
 
@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.19 result: **114 passed**.
+v0.20 result: **118 passed**.
 
 Additional real-model regression after the changes:
 
@@ -87,6 +87,7 @@ Additional real-model regression after the changes:
 | Education episode benchmark | 3/3 episodes; 6/6 turns passed offline; output contract pass rate 1.0 |
 | Education policy RSI demo | bounded candidate replayed; correctly rejected as tie without improvement |
 | Retrieval diagnostics | query expansion, RRF fusion, required-term recall and term fallback tested |
+| Teacher rubric smoke | real explanation passed hard review; teacher score 0.845; monitor score 0.893; 3,031 tokens |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly
@@ -114,9 +115,9 @@ score improvement.
 3. **Candidate skill/graph patches**  
    Routing promotion is complete first; the same gate should be generalized to
    prompt/skill patches.
-4. **Semantic verifier**  
-   Current business and output reviews are deterministic; teacher/LLM rubric
-   scoring is not yet part of the promotion gate.
+4. **Semantic verifier at promotion gate**
+   The teacher rubric is implemented for turn/episode observation, but it is
+   not yet part of a human-approved promotion gate.
 5. **Shadow routing**  
    Paired eval A/B is implemented. Production shadow traffic is not.
 6. **Education cost/quality frontier**  

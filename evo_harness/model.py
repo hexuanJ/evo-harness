@@ -77,7 +77,7 @@ class OpenAICompatibleModel:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
-            "temperature": self.temperature,
+            "temperature": temperature,
         }
 
         if tools:

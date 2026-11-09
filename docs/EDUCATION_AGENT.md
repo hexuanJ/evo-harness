@@ -148,3 +148,16 @@ teaching semantics.
 
 The episode report now records `output_contract_pass_rate`.  This prevents a
 completed graph from being treated as a pedagogically acceptable answer.
+
+## Teacher rubric semantic review
+
+v0.20 keeps deterministic review authoritative and adds a bounded teacher
+judge behind it.  The judge evaluates six dimensions, but the harness validates
+the response and computes the final weighted score locally.  Learner input,
+agent output and hard-review JSON are presented as untrusted review data.
+
+The online monitor can consume the result as a `teacher_judge` dimension.  Low
+conceptual scores become `possible_conceptual_error`; low evidence scores
+become `teacher_weak_grounding`; low clarity becomes
+`teacher_unclear_explanation`.  Concrete recommendations become teacher-facing
+interventions and improvement lessons.

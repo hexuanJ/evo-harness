@@ -24,6 +24,7 @@ from .education import (
 )
 from .education_monitor import EducationOnlineMonitor
 from .education_evaluator import review_education_output
+from .education_rubric import TeacherRubricJudge
 from .rag import rag_search
 
 
@@ -47,6 +48,7 @@ class EpisodeTurnSpec:
     execute_graph: bool = False
     graph_expected_nodes: list[str] = field(default_factory=list)
     min_monitor_score: float = 0.60
+    min_teacher_judge_score: float = 0.75
 
 
 @dataclass
@@ -73,6 +75,7 @@ class TurnEvaluation:
     memory_updates: list[dict[str, Any]]
     online_score: dict[str, Any]
     output_review: dict[str, Any] | None
+    teacher_review: dict[str, Any] | None
     graph_result: dict[str, Any] | None
     checks: dict[str, bool]
     passed: bool
@@ -166,6 +169,9 @@ def load_episode_spec(path: str | Path) -> EpisodeSpec:
                     str(item) for item in item.get("graph_expected_nodes", [])
                 ],
                 min_monitor_score=float(item.get("min_monitor_score", 0.60)),
+                min_teacher_judge_score=float(
+                    item.get("min_teacher_judge_score", 0.75)
+                ),
             )
             for item in raw["turns"]
         ],
@@ -185,6 +191,7 @@ class EducationEpisodeRunner:
         profile_root: Path,
         monitor_root: Path,
         graph_executor: Callable[[str, dict[str, Any]], Any] | None = None,
+        teacher_judge: TeacherRubricJudge | None = None,
     ):
         self.policy = policy or EducationPolicy()
         self.workspace = Path(workspace)
@@ -192,6 +199,7 @@ class EducationEpisodeRunner:
         self.profile_root = Path(profile_root)
         self.monitor_root = Path(monitor_root)
         self.graph_executor = graph_executor
+        self.teacher_judge = teacher_judge
 
     async def run(
         self,
@@ -251,6 +259,7 @@ class EducationEpisodeRunner:
             grounded_terms: list[str] = []
             tool_errors = 0
             output_review = None
+            teacher_review = None
             graph_success = True
             if turn_spec.execute_graph and self.graph_executor is not None and plan.graph_id:
                 raw = await self.graph_executor(plan.graph_id, plan.graph_inputs)
@@ -268,6 +277,13 @@ class EducationEpisodeRunner:
                         or turn_spec.required_evidence_terms
                     ),
                 )
+                if self.teacher_judge is not None:
+                    teacher_review = await self.teacher_judge.review(
+                        turn=turn,
+                        plan=plan,
+                        final_text=final_text,
+                        output_review=output_review,
+                    )
 
             score = monitor.score(
                 turn,
@@ -276,6 +292,7 @@ class EducationEpisodeRunner:
                 grounded_terms=grounded_terms,
                 tool_errors=tool_errors,
                 output_review=output_review,
+                teacher_review=teacher_review,
             )
             profile = memory.load(spec.learner_id)
             expected_interventions_ok = all(
@@ -323,6 +340,14 @@ class EducationEpisodeRunner:
                 "output_contract_correct": (
                     output_review is None or output_review.passed
                 ),
+                "teacher_judge_correct": (
+                    teacher_review is None
+                    or (
+                        teacher_review.parse_error is None
+                        and teacher_review.weighted_score
+                        >= turn_spec.min_teacher_judge_score
+                    )
+                ),
                 "graph_execution_correct": (
                     not turn_spec.execute_graph
                     or (graph_result is not None and graph_success)
@@ -350,6 +375,9 @@ class EducationEpisodeRunner:
                     online_score=score.to_dict(),
                     output_review=(
                         output_review.to_dict() if output_review else None
+                    ),
+                    teacher_review=(
+                        teacher_review.to_dict() if teacher_review else None
                     ),
                     graph_result=graph_result,
                     checks=checks,
@@ -382,6 +410,19 @@ class EducationEpisodeRunner:
         output_contract_passes = sum(
             item.checks["output_contract_correct"] for item in turn_results
         )
+        teacher_reviews = [
+            item.teacher_review
+            for item in turn_results
+            if item.teacher_review is not None
+        ]
+        teacher_scores = [
+            float(item.get("weighted_score", 0.0)) for item in teacher_reviews
+        ]
+        teacher_passes = sum(
+            item["parse_error"] is None
+            and float(item.get("weighted_score", 0.0)) >= 0.75
+            for item in teacher_reviews
+        )
         metrics = {
             "intent_accuracy": intent_correct / len(turn_results),
             "route_accuracy": route_correct / len(turn_results),
@@ -398,6 +439,14 @@ class EducationEpisodeRunner:
             / len(turn_results),
             "graph_execution_success": graph_successes / len(turn_results),
             "output_contract_pass_rate": output_contract_passes / len(turn_results),
+            "teacher_judge_pass_rate": (
+                teacher_passes / len(teacher_reviews) if teacher_reviews else 1.0
+            ),
+            "average_teacher_judge_score": (
+                sum(teacher_scores) / len(teacher_scores)
+                if teacher_scores
+                else 0.0
+            ),
             "turn_pass_rate": passed_turns / len(turn_results),
         }
         passed = passed_turns == len(turn_results)

@@ -44,6 +44,7 @@ from .education_rsi import (
     derive_education_policy_candidate,
     render_education_rsi_candidate,
 )
+from .education_rubric import TeacherRubricJudge
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
 from .executor import ToolExecutor
@@ -860,6 +861,7 @@ async def async_tutor_turn(
     execute: bool,
     model_routing: Path | str | None,
     cost_config: Path | str | None,
+    teacher_judge: bool = False,
 ) -> None:
     memory = LearnerMemoryStore(profile_root)
     orchestrator = EducationSessionOrchestrator(memory=memory, policy=policy)
@@ -909,6 +911,18 @@ async def async_tutor_turn(
         )
 
     monitor = EducationOnlineMonitor(monitor_root)
+    teacher_review = None
+    if teacher_judge and feedback is not None:
+        judge = TeacherRubricJudge(
+            OpenAICompatibleModel(temperature=0.0),
+            Path(monitor_root) / "teacher_judge",
+        )
+        teacher_review = await judge.review(
+            turn=turn,
+            plan=plan,
+            final_text=feedback["final_text"],
+            output_review=output_review,
+        )
     score = monitor.score(
         turn,
         plan,
@@ -916,6 +930,7 @@ async def async_tutor_turn(
         grounded_terms=feedback.get("grounded_terms", []) if feedback else [],
         tool_errors=feedback.get("tool_errors", 0) if feedback else 0,
         output_review=output_review,
+        teacher_review=teacher_review,
     )
 
     output = {
@@ -923,6 +938,7 @@ async def async_tutor_turn(
         "plan": plan.to_dict(),
         "online_score": score.to_dict(),
         "output_review": output_review.to_dict() if output_review else None,
+        "teacher_review": teacher_review.to_dict() if teacher_review else None,
         "profile": memory.load(learner_id).to_dict(),
         "graph_result": None
         if graph_result is None
@@ -966,6 +982,7 @@ async def async_tutor_episode_run(
     policy: EducationPolicy,
     model_routing: Path | str | None,
     cost_config: Path | str | None,
+    teacher_judge: bool = False,
 ) -> None:
     spec = load_episode_spec(spec_path)
 
@@ -999,6 +1016,14 @@ async def async_tutor_episode_run(
         profile_root=profile_root,
         monitor_root=monitor_root,
         graph_executor=graph_executor,
+        teacher_judge=(
+            TeacherRubricJudge(
+                OpenAICompatibleModel(temperature=0.0),
+                Path(monitor_root).resolve() / "teacher_judge",
+            )
+            if teacher_judge
+            else None
+        ),
     )
     result = await runner.run(spec)
     saved_json, saved_md = save_episode_report(result, reports_dir)
@@ -1528,6 +1553,11 @@ def main() -> None:
         "--cost-config",
     )
     tutor_turn_parser.add_argument(
+        "--teacher-judge",
+        action="store_true",
+        help="Run an auditable teacher-rubric LLM judge after output review",
+    )
+    tutor_turn_parser.add_argument(
         "--use-active-education-policy",
         action="store_true",
     )
@@ -1596,6 +1626,11 @@ def main() -> None:
     )
     tutor_episode_parser.add_argument(
         "--cost-config",
+    )
+    tutor_episode_parser.add_argument(
+        "--teacher-judge",
+        action="store_true",
+        help="Run teacher-rubric LLM judge on graph outputs",
     )
     tutor_episode_parser.add_argument(
         "--use-active-education-policy",
@@ -2178,6 +2213,7 @@ def main() -> None:
                         execute=args.execute,
                         model_routing=args.model_routing,
                         cost_config=args.cost_config,
+                        teacher_judge=args.teacher_judge,
                     )
                 )
             elif args.tutor_command == "status":
@@ -2207,6 +2243,7 @@ def main() -> None:
                         ),
                         model_routing=args.model_routing,
                         cost_config=args.cost_config,
+                        teacher_judge=args.teacher_judge,
                     )
                 )
         except (FileNotFoundError, ValueError) as exc:

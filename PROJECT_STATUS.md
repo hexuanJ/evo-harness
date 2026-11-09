@@ -581,3 +581,26 @@ python3 scripts/check_env.py
   output contract pass rate 1.0.
 - Real `tutor turn --execute` smoke: RAG graph completed with 2,622 tokens;
   output review passed with required-term coverage 1.0 and monitor score 0.91.
+
+## v0.20 Teacher Rubric Semantic Review
+
+- Added `TeacherRubricJudge` and append-only teacher review persistence.
+- Added six bounded semantic dimensions with locally recomputed weighted score:
+  conceptual correctness, clarity, grade fit, misconception handling,
+  engagement and evidence grounding.
+- Added untrusted-data framing for learner input, agent output and hard review.
+- Added parser guards for invalid JSON, missing/out-of-range dimensions,
+  oversized strings and model-set total scores.
+- Integrated teacher review into online monitor dimensions, flags,
+  interventions and lessons.
+- Added `tutor turn --teacher-judge`.
+- Added optional episode teacher judge, turn-level review records and metrics:
+  `teacher_judge_pass_rate` and `average_teacher_judge_score`.
+- Added `tutor episode --teacher-judge`.
+- Changed OpenAI-compatible request temperature to respect the `chat`
+  argument, allowing deterministic temperature 0 teacher judging.
+- Added tests for valid parsing, invalid dimensions, empty output, monitor
+  consumption and episode integration.
+- Current regression: 118 tests passed.
+- Real smoke: graph completed; hard review passed; teacher score 0.845;
+  monitor score 0.893; no red flag; 3,031 tokens.
