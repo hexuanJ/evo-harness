@@ -572,9 +572,11 @@ python3 scripts/check_env.py
   grade-band proxy and weak-evidence unsupported risk.
 - Fed output review back into online monitor flags, dimensions and lessons.
 - Added `output_contract_pass_rate` to education episode metrics.
-- Added 6 tests covering valid/invalid contracts, graph feedback extraction,
+- Extended education policy RSI to consume `weak_grounding` by increasing
+  retrieval budget before prompt changes.
+- Added 7 tests covering valid/invalid contracts, graph feedback extraction,
   execution ordering, monitor ingestion and episode regression.
-- Current regression: 113 tests passed.
+- Current regression: 114 tests passed.
 - Current offline episodes: 3/3 episodes, 6/6 turns, retrieval recall 1.0,
   output contract pass rate 1.0.
 - Real `tutor turn --execute` smoke: RAG graph completed with 2,622 tokens;

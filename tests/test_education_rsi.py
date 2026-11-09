@@ -79,6 +79,17 @@ def test_derive_policy_candidate_normalizes_bad_evidence_gate():
     assert candidate.changes["min_evidence_score"]["old"] == 1000.0
 
 
+def test_derive_policy_candidate_from_post_execution_weak_grounding():
+    current = EducationPolicy(retrieval_top_k=4)
+    candidate = derive_education_policy_candidate(
+        [make_score("s1", ["weak_grounding"])],
+        current_policy=current,
+    )
+    assert candidate is not None
+    assert candidate.patch == {"retrieval_top_k": 6}
+    assert "weak output grounding" in candidate.rationale
+
+
 def test_candidate_without_safe_changes_is_none():
     candidate = derive_education_policy_candidate([], current_policy=EducationPolicy())
     assert candidate is None

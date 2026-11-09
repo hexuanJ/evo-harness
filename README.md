@@ -258,8 +258,10 @@ unsupported risk。评审结果会回灌 online monitor，生成 `weak_grounding
 `poor_pedagogical_structure`、`underdeveloped_answer`、`incomplete_teaching_moves`
 等 flag，并输出可重放的 lesson。episode benchmark 新增
 `output_contract_pass_rate`，不再只用“Graph completed”代表教学质量。
+教育 RSI 也会把 `weak_grounding` 作为第一层信号：先尝试扩大检索预算，
+而不是直接改 prompt。
 
-当前 113 项测试通过；3 个内置 episode 在离线控制面下保持 `3/3 episodes`、
+当前 114 项测试通过；3 个内置 episode 在离线控制面下保持 `3/3 episodes`、
 `6/6 turns`、retrieval recall `1.0` 和 output contract pass rate `1.0`。
 注意：这些 episode 结果仍是控制面回归；真实教学语义仍需要 teacher rubric /
 LLM judge 和带真实学生反馈的数据验证。

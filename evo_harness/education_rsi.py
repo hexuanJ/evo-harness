@@ -68,6 +68,7 @@ def derive_education_policy_candidate(
     reasons: list[str] = []
 
     weak_evidence = flags.get("weak_evidence", 0)
+    weak_grounding = flags.get("weak_grounding", 0)
     if weak_evidence:
         next_top_k = min(10, current_policy.retrieval_top_k + 2)
         next_count = min(5, current_policy.min_evidence_count + 1)
@@ -81,6 +82,14 @@ def derive_education_policy_candidate(
         reasons.append(
             f"weak evidence observed {weak_evidence} time(s); "
             "increase retrieval budget and normalize evidence score gate"
+        )
+    elif weak_grounding:
+        next_top_k = min(10, current_policy.retrieval_top_k + 2)
+        if next_top_k != current_policy.retrieval_top_k:
+            patch["retrieval_top_k"] = next_top_k
+        reasons.append(
+            f"weak output grounding observed {weak_grounding} time(s); "
+            "increase retrieval budget before changing prompts"
         )
 
     confusion = flags.get("learner_confusion", 0)

@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.19 result: **113 passed**.
+v0.19 result: **114 passed**.
 
 Additional real-model regression after the changes:
 
