@@ -1,4 +1,4 @@
-# EvoHarness v0.21
+# EvoHarness v0.22
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -239,6 +239,29 @@ evo-harness education-rsi approve <candidate_id> \
 ```
 
 candidate 只允许小范围调整教学阈值，例如 retrieval top-k、最低证据数、低掌握度阈值和最大提示深度。系统会在同一批教育 episode 下重放 baseline / candidate，任何 episode pass rate、route accuracy、evidence sufficiency、retrieval recall 等指标回退都会拒绝。通过重放的候选也仍需人工审批，再写入带哈希校验的 active policy pointer。
+
+## v0.22 MCP 治理桥、朴素 ReAct 基线与 RAG Benchmark
+
+补齐三个外部可验证性短板：
+
+1. 新增 stdio `MCP` bridge。它负责 `initialize`、`tools/list`、`tools/call`，
+   并把远端工具投影成原生 `Tool`。但 MCP 不绕过治理：远端工具仍然经过 JSON
+   Schema、external approval、timeout、secret redaction、content guard 和 JSONL
+   trace。CLI 强制 `--mcp-config` 必须搭配 `--require-approval external`。
+2. HotpotQA 新增第三组 `naive_react` 基线：同样使用隔离证据文件，但只有通用
+   ReAct 提示和 `fs_read/list_workspace`，没有 harness 的 select_evidence 工作流。
+   这让 benchmark 可以从“工具有用”升级为“harness 编排是否有增量价值”。
+3. 新增 RAG retrieval benchmark：`recall@k`、term recall、exact top-1、MRR、
+   citation metadata validity 和耗时；支持 query-expanded BM25 与纯 BM25 对照。
+
+当前教育语料 5 例 top-3 检索结果：chunk recall `1.0`、term recall `1.0`、
+exact top-1 `0.8`、MRR `0.9`、citation metadata validity `1.0`。当前 128 项
+测试通过。MCP 已实现 stdio 发现/调用和治理桥接；HTTP transport 与真实公开
+仓库推送仍是边界。
+
+HotpotQA all-hard 10 例新基线：naive_react EM/F1 为 `0.5000/0.7056`，
+EvoHarness 历史同规模 smoke 为 `0.5000/0.7286`。样本很小，只作为方向性回归；
+但它已把“无工具 direct”基线升级为“同证据朴素 ReAct”基线。
 
 ## v0.21 自适应学生模拟器
 

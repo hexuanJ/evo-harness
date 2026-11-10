@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.21
+# EvoHarness Architecture v0.22
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -43,6 +43,9 @@ EvoHarness is a small, auditable agent runtime.
 21. Learner Simulation Plane: persona-driven adaptive student turns that consume
     executed artefacts, hard reviews, monitor scores, mastery and misconception
     state before choosing the next learning action.
+22. Tool Interop Plane: stdio MCP discovery/calling projected into the native
+    ToolRegistry; remote calls remain inside schema, approval, timeout, redaction
+    and trace governance.
 
 ## Current loop
 
@@ -71,11 +74,11 @@ User task
 
 ## Next increments
 
-1. Embedding / hybrid retrieval behind the same RAG tool contract.
-2. RAG-specific benchmark metrics for recall@k, citation accuracy and
-   unsupported-span rate.
-3. Signed approval payloads and external approval-service integration.
-4. Generalize RSI candidate patches to skill prompts and graph definitions.
-5. Semantic/LLM-judge checks behind the deterministic verifier gate.
-6. Teacher-facing semantic rubric for clarity, misconception handling, grade
-   fit and encouragement of student thinking.
+1. Embedding / hybrid retrieval behind the same RAG tool contract, compared on
+   the new retrieval benchmark.
+2. HTTP MCP transport and reconnect/session lifecycle hardening.
+3. Naive-ReAct baseline runs on larger deterministic subsets, followed by
+   harness ablation experiments.
+4. Signed approval payloads and external approval-service integration.
+5. Generalize RSI candidate patches to skill prompts and graph definitions.
+6. Teacher-facing rubric signals inside the promotion gate.

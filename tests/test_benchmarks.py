@@ -1,3 +1,5 @@
+import asyncio
+
 from pathlib import Path
 
 from evo_harness.benchmarks import (
@@ -11,6 +13,7 @@ from evo_harness.benchmarks import (
     prepare_squad_case,
     token_f1,
 )
+from evo_harness.benchmarks import build_hotpot_naive_react_agent
 from evo_harness.loop import AgentRunResult
 
 
@@ -80,6 +83,56 @@ def test_benchmark_runner_scores_fake_agent(tmp_path: Path):
     assert result.evidence_selected is False
     assert result.answer_format_valid is True
     assert result.completed is True
+
+
+def test_hotpot_naive_react_baseline_reads_context_without_selector(tmp_path: Path):
+    class FakeReActAgent:
+        async def run(self, task):
+            return AgentRunResult(
+                run_id="naive-react-run",
+                final_message="FINAL_ANSWER: cat",
+                tool_calls=[
+                    {
+                        "tool": "list_workspace",
+                        "args": {"path": "."},
+                        "observation": {"ok": True},
+                    },
+                    {
+                        "tool": "fs_read",
+                        "args": {"path": "contexts.json"},
+                        "observation": {"ok": True},
+                    },
+                ],
+                events=[{"type": "run.completed"}],
+            )
+
+    item = BenchmarkItem(
+        id="naive-1",
+        question="q",
+        answer="cat",
+        level="hard",
+        type="bridge",
+        context={"title": ["Title"], "sentences": [["Sentence."]]},
+    )
+    benchmark = HotpotQABenchmark(
+        agent_builder=lambda workspace: FakeReActAgent(),
+        naive_react_agent_builder=lambda workspace: FakeReActAgent(),
+        reports_dir=tmp_path / "reports",
+    )
+    result = asyncio.run(
+        benchmark.run_case(item, tmp_path / "cases", "naive_react")
+    )
+    assert result.em == 1.0
+    assert result.context_file_read is True
+    assert result.evidence_selected is False
+    assert result.answer_format_valid is True
+
+
+def test_naive_react_builder_has_no_specialized_evidence_tool(tmp_path: Path):
+    agent = build_hotpot_naive_react_agent(tmp_path)
+    assert "fs_read" in agent.registry.tools
+    assert "list_workspace" in agent.registry.tools
+    assert "select_evidence" not in agent.registry.tools
 
 
 def test_squad_prepare_case_creates_isolated_evidence(tmp_path: Path):

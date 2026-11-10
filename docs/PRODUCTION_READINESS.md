@@ -4,7 +4,7 @@
 
 | Area | v0.8 behavior | v0.9 behavior |
 |---|---|---|
-| Tool schema | Exposed to model, manually trusted | Enforced before handler execution |
+| Tool schema | Exposed to model, manually trusted | Enforced before handler execution; MCP tools projected into same contract |
 | Tool execution | Direct handler call | `ToolExecutor` with timeout, bounded retry, duration and attempts |
 | Secrets | Could appear in raw args/errors | Recursive key redaction and error token redaction |
 | Model usage | Lost by provider response parsing | Recorded per request and aggregated per AgentLoop run |
@@ -20,7 +20,7 @@
 | Promotion | Manual file edit | Named approver, append-only history, active pointer and rollback |
 | Education quality | Generic QA only | Material-grounded benchmark with structure, terms, audience and safety checks |
 | Retrieval | Whole-file material reads | Deterministic local BM25 chunks with citations and untrusted framing |
-| Self improvement | Manual changes after eval | Candidate patches, isolated A/B, approval hashes and active pointers |
+| Tool interoperability | Built-in tools only | MCP stdio discovery/calling behind external approval and same executor gate |
 | Education multi-turn | One-shot graph execution | Learner memory, intent router, pedagogical policy, post-execution output review, online monitor, advisory teacher rubric and adaptive learner simulation |
 
 ## New event contract
@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.21 result: **121 passed**.
+v0.22 result: **128 passed**.
 
 Additional real-model regression after the changes:
 
@@ -71,6 +71,7 @@ Additional real-model regression after the changes:
 | Education quiz graph | 1/1 passed; 12/12 checks |
 | SQuAD 10-case smoke, agent mode | EM/F1 1.0000 / 1.0000 |
 | HotpotQA 10-case smoke, agent mode | EM/F1 0.5000 / 0.7286 |
+| HotpotQA 10-case smoke, naive_react mode | EM/F1 0.5000 / 0.7056; context read 10/10; format 10/10; 0 tool errors |
 | HotpotQA evidence selection | 10/10 |
 | HotpotQA tool errors | 0 |
 | SQuAD untrusted wrapping | 10/10 evidence reads wrapped |
@@ -89,6 +90,8 @@ Additional real-model regression after the changes:
 | Retrieval diagnostics | query expansion, RRF fusion, required-term recall and term fallback tested |
 | Teacher rubric smoke | real explanation passed hard review; teacher score 0.845; monitor score 0.893; 3,031 tokens |
 | Learner simulator | adaptive explanation -> mastery-check path tested; cells quiz topically matched; failure path stops at learner frustration threshold |
+| RAG retrieval benchmark | education corpus 5 cases: recall@3 1.0, term recall 1.0, exact top-1 0.8, MRR 0.9, citation metadata validity 1.0 |
+| MCP bridge | stdio initialize/tools-list/tools-call tests; remote tool schema rejected before call; external approval required |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly
@@ -126,8 +129,9 @@ score improvement.
    from 33,951 to 40,833. The next optimization must reduce retries/completion
    length without weakening grounded-term checks.
 7. **Retrieval evaluation**  
-   RAG execution and citations are implemented, but recall@k and citation
-   accuracy metrics are not yet benchmarked.
+   recall@k, term recall, MRR and citation metadata validity are implemented on
+   a small curated corpus. Embedding/hybrid comparison, large-corpus evaluation
+   and unsupported-span rate remain.
 8. **RSI patch scope**  
    Policy threshold replay is implemented; prompt, verifier and graph-structure
    candidates still need the same replay and approval contract.
@@ -135,11 +139,17 @@ score improvement.
    Static control-plane episodes and a deterministic adaptive simulator are
    implemented. A larger scored benchmark with real model output and calibrated
    student personas is still needed.
-10. **Intent classifier**
+10. **Naive-ReAct and ablation benchmark volume**
+    The baseline is implemented, but larger deterministic runs and component
+    ablation measurements remain.
+11. **MCP transport breadth**
+    stdio is implemented. HTTP transport, reconnects and server lifecycle tests
+    are not.
+12. **Intent classifier**
     Deterministic router is testable but does not yet cover open-world phrasing.
-11. **Historical replay volume**
+13. **Historical replay volume**
     Current demo uses built-in episodes; recurring online traffic should build a
     larger replay pool before approving policy changes.
-12. **Learner privacy**
+14. **Learner privacy**
     Profiles are local and memory events are append-only, but retention,
     export/deletion and guardian-consent workflows are not production-complete.

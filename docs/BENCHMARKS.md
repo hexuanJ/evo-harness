@@ -8,11 +8,13 @@ Benchmark 不是为了“看起来能跑”，而是为了回答三个问题：
 2. Harness 是否让输出更稳定？
 3. Harness 的工具行为是否可审计？
 
-因此当前采用同一模型、同一批样本、两种模式做对照：
+因此当前 HotpotQA 支持三种模式：
 
 ```text
 direct：裸 LLM，无工具、无证据文件。
 agent ：EvoHarness，隔离 workspace + fs_read/list_workspace + trace/policy。
+naive_react：同样读取隔离证据，但只给通用 ReAct 提示和 fs_read/list_workspace，
+             不提供 harness 的 select_evidence 工作流。
 ```
 
 ## 2. 当前 benchmark
@@ -173,6 +175,26 @@ evo-harness benchmark hotpotqa \
 ```bash
 bash scripts/run_hotpotqa_benchmarks.sh
 ```
+
+跑朴素 ReAct 基线：
+
+```bash
+evo-harness benchmark hotpotqa \
+  --mode naive_react \
+  --limit 30 \
+  --max-steps 6
+```
+
+### v0.22 all-hard 10-case smoke
+
+| Mode | EM | F1 | Context Read | Evidence Selected | Format Valid | Tool Errors |
+|---|---:|---:|---:|---:|---:|---:|
+| EvoHarness agent | 0.5000 | **0.7286** | 10/10 | 10/10 | 10/10 | 0 |
+| naive ReAct | 0.5000 | 0.7056 | 10/10 | 0/10 | 10/10 | 0 |
+
+样本只有 10 条，不能作为显著结论。方向是：同一模型、同一证据时，harness 的
+专业化证据选择工作流没有降低 EM，F1 有小幅提高。下一步应在 30 条或更大
+deterministic subset 上复跑。
 
 比较两个已有 report：
 

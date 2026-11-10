@@ -632,3 +632,56 @@ python3 scripts/check_env.py
 - Real smoke completed explanation and mastery-check graphs: turn pass rate
   1.0; average monitor score 0.8475; mastery gain 0.75; misconception
   resolved; 6,329 total tokens; both outputs stayed on the cells topic.
+
+## v0.22 MCP Governance Bridge, ReAct Baseline and RAG Benchmark
+
+### MCP interoperability
+
+- Added a newline-delimited JSON-RPC stdio MCP client.
+- Added MCP config loading with strict server names and bounded timeouts.
+- Added `initialize`, `notifications/initialized`, `tools/list` and
+  `tools/call`.
+- Added `MCPToolBridge` to project remote tools into the native
+  `ToolRegistry`.
+- Namespaced remote tools as `mcp__<server>__<tool>` and converted
+  `inputSchema`, text content and structured content into harness contracts.
+- Kept every MCP call inside the normal `ToolExecutor`: schema validation,
+  timeout, secret redaction, content guard, JSONL trace and approval.
+- Forced every MCP tool to `danger_level=external` and
+  `approval_required=true`; config cannot disable this projection.
+- Added `run --mcp-config`; CLI refuses MCP config unless the user also supplies
+  `--require-approval external`.
+- Added an end-to-end test with a real stdio MCP subprocess covering discovery,
+  schema rejection, approval and call execution.
+
+### Naive-ReAct benchmark baseline
+
+- Added HotpotQA `naive_react` mode.
+- Added `build_hotpot_naive_react_agent` with the same isolated evidence file
+  but only generic `fs_read` / `list_workspace`.
+- Removed `select_evidence` from the naive baseline registry and used a generic
+  ReAct system prompt.
+- Updated workspace preparation, mode validation, result metrics and CLI help
+  so agent / naive_react / direct can be compared without changing the scorer.
+
+### RAG retrieval benchmark
+
+- Added `rag_eval.py` with JSON/JSONL cases.
+- Added top-k chunk recall, required-term recall, exact top-1, MRR, citation
+  metadata validity and average retrieval duration.
+- Added `evo-harness rag eval` with query-expanded BM25 and pure-BM25 modes.
+- Added five deterministic education retrieval cases in
+  `evals/rag/education_retrieval_cases.jsonl`.
+- Current corpus result: chunk recall@3 `1.0`, term recall@3 `1.0`, exact
+  top-1 `0.8`, MRR `0.9`, citation metadata validity `1.0`.
+
+### Naive-ReAct real baseline
+
+- Added real HotpotQA all-hard 10-case `naive_react` smoke.
+- Result: EM/F1 `0.5000 / 0.7056`; completion/context/format `10/10`; zero
+  tool errors.
+- Prior same-size EvoHarness agent smoke: EM/F1 `0.5000 / 0.7286`.
+- The sample is small; it is directional evidence only, not a statistically
+  significant leaderboard result.
+
+- Current regression: 128 tests passed.

@@ -1,0 +1,5 @@
+{"case_id":"cells","query":"细胞 结构 细胞膜 细胞核","expected_chunk_ids":["cells---1-1"],"required_terms":["细胞膜","细胞核"]}
+{"case_id":"photosynthesis","query":"光合作用 原料 条件 产物","expected_chunk_ids":["photosynthesis---1-1"],"required_terms":["光合作用","氧气"]}
+{"case_id":"ecosystem","query":"生态系统 生物 环境 相互作用","expected_chunk_ids":["ecosystem---1-1"],"required_terms":["生态系统"]}
+{"case_id":"fractions","query":"分数 分子 分母 平均分","expected_chunk_ids":["fractions---1-1"],"required_terms":["分子","分母"]}
+{"case_id":"states-of-matter","query":"物质三态 固态 液态 气态","expected_chunk_ids":["states-of-matter---1-1"],"required_terms":["固态","液态","气态"]}

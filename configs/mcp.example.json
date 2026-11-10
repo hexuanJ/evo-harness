@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "servers": [
+    {
+      "name": "education-tools",
+      "command": ["/absolute/path/to/mcp-stdio-server"],
+      "env": {
+        "MCP_LOG_LEVEL": "info"
+      },
+      "request_timeout_seconds": 10,
+      "startup_timeout_seconds": 10,
+      "tool_timeout_seconds": 30,
+      "approval_required": true
+    }
+  ]
+}

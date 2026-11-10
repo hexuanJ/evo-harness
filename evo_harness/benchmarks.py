@@ -32,6 +32,17 @@ Rules:
 FINAL_ANSWER: <short answer>
 """
 
+HOTPOT_REACT_SYSTEM_PROMPT = """You are a minimal ReAct baseline.
+
+Rules:
+1. Think, then call a local tool, then observe.
+2. Use only files in the isolated workspace; do not use the web.
+3. You may choose which file to read and when to stop.
+4. Prefer short, exact entity, number, or yes/no answers.
+5. The final line must be exactly:
+FINAL_ANSWER: <short answer>
+"""
+
 
 @dataclass
 class BenchmarkItem:
@@ -165,7 +176,7 @@ def prepare_hotpot_case(
     workspace = benchmark_root / f"case_{safe_id}"
     workspace.mkdir(parents=True, exist_ok=True)
 
-    if mode == "agent":
+    if mode in {"agent", "naive_react"}:
         contexts: list[dict[str, str]] = []
         raw_context = item.context or {}
         titles = raw_context.get("title", [])
@@ -320,6 +331,52 @@ def build_hotpot_direct_agent(max_steps: int = 6) -> Callable[[Path], AgentLoop]
     return build
 
 
+def build_hotpot_naive_react_agent(
+    workspace: Path,
+    max_steps: int = 6,
+) -> AgentLoop:
+    """Minimal ReAct baseline: same evidence, no specialized evidence selector."""
+
+    policy = Policy(
+        workspace_root=workspace,
+        http_allow_domains=set(),
+        max_steps=max_steps,
+        allow_output_write=False,
+        allow_general_write=False,
+    )
+    registry = ToolRegistry()
+    registry.register(
+        Tool(
+            name="fs_read",
+            description="Read a local evidence file.",
+            parameters={
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+            handler=fs_read,
+        )
+    )
+    registry.register(
+        Tool(
+            name="list_workspace",
+            description="List files in the isolated workspace.",
+            parameters={
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+            },
+            handler=list_workspace,
+        )
+    )
+    return AgentLoop(
+        model=OpenAICompatibleModel(temperature=0.0),
+        registry=registry,
+        policy=policy,
+        event_store=JsonlEventStore(Path(".evo/runs")),
+        system_prompt=HOTPOT_REACT_SYSTEM_PROMPT,
+    )
+
+
 class HotpotQABenchmark:
     """Run the public HotpotQA Distractor validation subset."""
 
@@ -327,11 +384,15 @@ class HotpotQABenchmark:
         self,
         agent_builder: Callable[[Path], AgentLoop],
         direct_agent_builder: Callable[[Path], AgentLoop] | None = None,
+        naive_react_agent_builder: Callable[[Path], AgentLoop] | None = None,
         reports_dir: Path = Path(".evo/benchmarks/hotpotqa"),
         max_steps: int = 6,
     ):
         self.agent_builder = agent_builder
         self.direct_agent_builder = direct_agent_builder or agent_builder
+        self.naive_react_agent_builder = (
+            naive_react_agent_builder or agent_builder
+        )
         self.reports_dir = Path(reports_dir)
         self.max_steps = max_steps
 
@@ -342,6 +403,14 @@ class HotpotQABenchmark:
                 "It contains candidate passages and possibly distractors. "
                 "Use only the selected relevant passages, resolve multi-hop reasoning, "
                 "and answer the question.\n\n"
+                f"Question: {item.question}\n\n"
+                "Give the final line as: FINAL_ANSWER: <short answer>"
+            )
+
+        if mode == "naive_react":
+            return (
+                "Inspect local files with tools when useful, reason over the "
+                "evidence you read, and answer the question.\n\n"
                 f"Question: {item.question}\n\n"
                 "Give the final line as: FINAL_ANSWER: <short answer>"
             )
@@ -388,7 +457,7 @@ class HotpotQABenchmark:
             tool_errors=sum(
                 1 for call in tool_calls if call.get("observation", {}).get("ok") is False
             ),
-            context_file_read=mode == "agent"
+            context_file_read=mode in {"agent", "naive_react"}
             and any(
                 call.get("tool") == "fs_read"
                 and call.get("observation", {}).get("ok") is True
@@ -415,11 +484,19 @@ class HotpotQABenchmark:
         mode: str = "agent",
     ) -> BenchmarkResult:
         started = time.time()
-        if mode not in {"agent", "direct"}:
-            raise ValueError("mode must be 'agent' or 'direct'")
+        if mode not in {"agent", "direct", "naive_react"}:
+            raise ValueError("mode must be 'agent', 'direct', or 'naive_react'")
 
         workspace = prepare_hotpot_case(item, benchmark_root, mode)
-        builder = self.direct_agent_builder if mode == "direct" else self.agent_builder
+        builder = (
+            self.direct_agent_builder
+            if mode == "direct"
+            else (
+                self.naive_react_agent_builder
+                if mode == "naive_react"
+                else self.agent_builder
+            )
+        )
         agent = builder(workspace)
         task = self._task(item, mode, workspace)
         result = None

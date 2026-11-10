@@ -12,6 +12,7 @@ from .benchmarks import (
     SQuADBenchmark,
     build_hotpot_agent,
     build_hotpot_direct_agent,
+    build_hotpot_naive_react_agent,
     build_squad_agent,
     build_squad_direct_agent,
     compare_benchmark_reports,
@@ -64,10 +65,12 @@ from .graph_eval_summary import (
 )
 from .graphs import get_builtin_graph, list_builtin_graphs
 from .loop import AgentLoop
+from .mcp import MCPToolBridge, load_mcp_config
 from .model import OpenAICompatibleModel
 from .policy import default_policy
 from .promotion import RoutingPromotionStore
 from .rag import BM25RagSearch, RagIndex, ingest_directory, rag_search
+from .rag_eval import run_rag_eval
 from .routing_experiment import (
     RoutingExperiment,
     RoutingVariant,
@@ -204,27 +207,42 @@ async def async_run(
     inputs: dict[str, Any],
     skills_dir: Path,
     require_approval: list[str] | None = None,
+    mcp_config_path: Path | None = None,
 ) -> None:
     agent = build_agent(workspace, require_approval=require_approval)
+    mcp_bridge: MCPToolBridge | None = None
+    if mcp_config_path is not None:
+        if "external" not in set(require_approval or []):
+            raise ValueError(
+                "MCP tools require --require-approval external so every "
+                "remote call passes the explicit approval gate"
+            )
+        mcp_bridge = MCPToolBridge(load_mcp_config(mcp_config_path))
+        await mcp_bridge.start()
+        await mcp_bridge.register_into(agent.registry)
 
-    rendered_task = task
-    active_skill = None
+    try:
+        rendered_task = task
+        active_skill = None
 
-    if skill_id is not None:
-        skill_registry = SkillRegistry(skills_dir)
-        active_skill = skill_registry.get(skill_id)
-        skill_task = active_skill.render_task(inputs)
+        if skill_id is not None:
+            skill_registry = SkillRegistry(skills_dir)
+            active_skill = skill_registry.get(skill_id)
+            skill_task = active_skill.render_task(inputs)
 
-        if task:
-            rendered_task = f"{skill_task}\n\nAdditional user instructions:\n{task}"
-        else:
-            rendered_task = skill_task
+            if task:
+                rendered_task = f"{skill_task}\n\nAdditional user instructions:\n{task}"
+            else:
+                rendered_task = skill_task
 
-    if not rendered_task:
-        raise ValueError("a task is required either directly or through --skill")
+        if not rendered_task:
+            raise ValueError("a task is required either directly or through --skill")
 
-    result = await agent.run(rendered_task, skill=active_skill)
-    print_run_result(result)
+        result = await agent.run(rendered_task, skill=active_skill)
+        print_run_result(result)
+    finally:
+        if mcp_bridge is not None:
+            await mcp_bridge.aclose()
 
 
 def handle_skills_command(args: argparse.Namespace) -> None:
@@ -345,6 +363,10 @@ async def async_benchmark_hotpotqa(
     benchmark = HotpotQABenchmark(
         agent_builder=lambda workspace: build_hotpot_agent(workspace, max_steps),
         direct_agent_builder=build_hotpot_direct_agent(max_steps),
+        naive_react_agent_builder=lambda workspace: build_hotpot_naive_react_agent(
+            workspace,
+            max_steps,
+        ),
         reports_dir=reports_dir,
         max_steps=max_steps,
     )
@@ -750,6 +772,34 @@ def rag_search_cli(
         print(build_evidence_pack(query, results))
         return
     print(json.dumps(results, ensure_ascii=False, indent=2))
+
+
+def rag_eval_cli(
+    *,
+    cases_path: Path,
+    index_path: Path,
+    top_k: int,
+    min_chunk_recall: float,
+    min_term_recall: float,
+    query_expansion: bool,
+    reports_dir: Path,
+) -> None:
+    report = run_rag_eval(
+        index_path=index_path,
+        cases_path=cases_path,
+        top_k=top_k,
+        min_chunk_recall=min_chunk_recall,
+        min_term_recall=min_term_recall,
+        use_query_expansion=query_expansion,
+    )
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    output_path = reports_dir / f"rag-eval-{report.report_id}.json"
+    output_path.write_text(
+        json.dumps(report.to_dict(), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    print(f"Report: {output_path}")
 
 
 def load_report_patterns(patterns: list[str]) -> list[dict[str, Any]]:
@@ -1302,6 +1352,13 @@ def main() -> None:
         default=[],
         help="Require approval for a tool danger level, repeatable: dangerous,network",
     )
+    run_parser.add_argument(
+        "--mcp-config",
+        help=(
+            "MCP stdio server config JSON; requires --require-approval external. "
+            "Remote tools still pass schema, approval, timeout and trace gates."
+        ),
+    )
 
     replay_parser = sub.add_parser("replay", help="Read a JSONL trace")
     replay_parser.add_argument("trace", help="Path to trace JSONL")
@@ -1372,9 +1429,12 @@ def main() -> None:
     hotpot_parser = benchmark_sub.add_parser("hotpotqa", help="Run HotpotQA Distractor")
     hotpot_parser.add_argument(
         "--mode",
-        choices=["agent", "direct"],
+        choices=["agent", "direct", "naive_react"],
         default="agent",
-        help="agent reads isolated evidence files; direct is a no-context baseline",
+        help=(
+            "agent uses harness evidence workflow; naive_react uses only generic "
+            "ReAct + local files; direct is a no-context baseline"
+        ),
     )
     hotpot_parser.add_argument("--limit", type=int, default=5)
     hotpot_parser.add_argument("--offset", type=int, default=0)
@@ -1512,6 +1572,38 @@ def main() -> None:
     rag_search_parser.add_argument(
         "--evidence-only",
         action="store_true",
+    )
+    rag_eval_parser = rag_sub.add_parser(
+        "eval",
+        help="Measure recall@k, MRR and citation metadata validity",
+    )
+    rag_eval_parser.add_argument(
+        "--cases",
+        required=True,
+        help="JSON array or JSONL retrieval cases",
+    )
+    rag_eval_parser.add_argument(
+        "--index-path",
+        default="./workspace/.evo/rag_index.json",
+    )
+    rag_eval_parser.add_argument("--top-k", type=int, default=5)
+    rag_eval_parser.add_argument(
+        "--min-chunk-recall",
+        type=float,
+        default=0.80,
+    )
+    rag_eval_parser.add_argument(
+        "--min-term-recall",
+        type=float,
+        default=0.80,
+    )
+    rag_eval_parser.add_argument(
+        "--no-query-expansion",
+        action="store_true",
+    )
+    rag_eval_parser.add_argument(
+        "--reports-dir",
+        default="./.evo/rag_eval",
     )
 
     rsi_parser = sub.add_parser(
@@ -2214,6 +2306,11 @@ def main() -> None:
                     inputs=inputs,
                     skills_dir=skills_dir,
                     require_approval=args.require_approval,
+                    mcp_config_path=(
+                        Path(args.mcp_config).resolve()
+                        if args.mcp_config
+                        else None
+                    ),
                 )
             )
         except (KeyError, ValueError) as exc:
@@ -2340,6 +2437,16 @@ def main() -> None:
                     args.top_k,
                     args.filters,
                     args.evidence_only,
+                )
+            elif args.rag_command == "eval":
+                rag_eval_cli(
+                    cases_path=Path(args.cases).resolve(),
+                    index_path=Path(args.index_path).resolve(),
+                    top_k=args.top_k,
+                    min_chunk_recall=args.min_chunk_recall,
+                    min_term_recall=args.min_term_recall,
+                    query_expansion=not args.no_query_expansion,
+                    reports_dir=Path(args.reports_dir).resolve(),
                 )
         except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
             parser.error(str(exc))
