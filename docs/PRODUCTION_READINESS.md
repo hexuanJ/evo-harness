@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.24 result: **139 passed**.
+v0.25 result: **142 passed**.
 
 Additional real-model regression after the changes:
 
@@ -99,6 +99,10 @@ Additional real-model regression after the changes:
 | Cost circuit | policy supports max_total_cost/cost_currency with pricing-known enforcement |
 | Pedagogy primitives | BKT posterior updates, 5-level hint ladder with bottom-out signal, exact prerequisite mastery gate |
 | Compaction fidelity | critical-entity retention rate, lost-entity list, `context.compaction.fidelity` event |
+| Tutor benchmark alignment | seven task labels; solving and pedagogy are reported separately |
+| Structured misconception | root cause, signals, remediation and active/resolved status |
+| Delayed post-test | schedule, due-turn routing, retention and transfer results |
+| Socratic mode | one-question-per-turn routing and question payload |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly

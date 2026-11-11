@@ -15,7 +15,15 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
-from .pedagogy import BayesianKnowledgeTracing, HintLadder, PrerequisiteGate
+from .pedagogy import (
+    BayesianKnowledgeTracing,
+    HintLadder,
+    PrerequisiteGate,
+    RetentionScheduler,
+    SocraticQuestion,
+    build_misconception_record,
+    classify_mathtutor_task,
+)
 
 
 def utc_now() -> float:
@@ -61,6 +69,7 @@ class LearnerProfile:
     language: str = "zh-CN"
     known_terms: list[str] = field(default_factory=list)
     misconceptions: dict[str, str] = field(default_factory=dict)
+    misconception_records: dict[str, dict[str, Any]] = field(default_factory=dict)
     mastery: dict[str, float] = field(default_factory=dict)
     skill_mastery: dict[str, dict[str, Any]] = field(default_factory=dict)
     accommodations: list[str] = field(default_factory=list)
@@ -83,6 +92,10 @@ class LearnerProfile:
             misconceptions={
                 str(key): str(item)
                 for key, item in value.get("misconceptions", {}).items()
+            },
+            misconception_records={
+                str(key): dict(value)
+                for key, value in value.get("misconception_records", {}).items()
             },
             mastery={
                 str(key): max(0.0, min(1.0, float(item)))
@@ -176,6 +189,12 @@ class EducationPolicy:
     mastery_gate: float = 0.90
     hint_bottom_out_depth: int = 4
     prerequisite_graph: dict[str, list[str]] = field(default_factory=dict)
+    mastery_unlock_gate: float = 0.90
+    delayed_test_after_turns: int = 5
+    transfer_gate: float = 0.80
+    difficulty_easy_count: int = 1
+    difficulty_medium_count: int = 1
+    difficulty_hard_count: int = 1
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -210,6 +229,9 @@ class EducationIntentRouter:
     EXPLAIN_PATTERN = re.compile(
         r"(讲解|解释|什么是|为什么|怎么理解|define|explain)", re.IGNORECASE
     )
+    SOCRATIC_PATTERN = re.compile(
+        r"(苏格拉底|提问引导|不要直接给答案|one question)", re.IGNORECASE
+    )
     PROGRESS_PATTERN = re.compile(r"(进度|掌握情况|学习报告|progress)", re.IGNORECASE)
     CONFUSION_PATTERN = re.compile(
         r"(还是不懂|听不懂|没听懂|不理解|更糊涂|越来越乱|烦|讨厌)", re.IGNORECASE
@@ -240,6 +262,8 @@ class EducationIntentRouter:
             intent = "safety_concern"
         elif self.PRACTICE_PATTERN.search(normalized):
             intent = "request_practice"
+        elif self.SOCRATIC_PATTERN.search(normalized):
+            intent = "request_socratic"
         elif self.ANSWER_PATTERN.search(normalized):
             intent = "submit_answer"
         elif self.HINT_PATTERN.search(normalized):
@@ -417,6 +441,10 @@ class EducationSessionOrchestrator:
             else None
         )
         self.bkt = BayesianKnowledgeTracing()
+        self.retention = RetentionScheduler(
+            delay_turns=self.policy.delayed_test_after_turns,
+            transfer_gate=self.policy.transfer_gate,
+        )
 
     def _misconception_count(
         self,
@@ -480,7 +508,15 @@ class EducationSessionOrchestrator:
         if misconception_match and concept:
             detail = misconception_match.group(1).strip()
             old = profile.misconceptions.get(concept)
+            misconception_record = build_misconception_record(
+                concept=concept,
+                statement=detail,
+                source_example=turn.text,
+            )
             profile.misconceptions[concept] = detail
+            profile.misconception_records[misconception_record.misconception_id] = (
+                misconception_record.to_dict()
+            )
             if old != detail:
                 events.append(
                     MemoryEvent(
@@ -497,6 +533,12 @@ class EducationSessionOrchestrator:
         if classified["intent"] == "report_understanding" and concept:
             if concept in profile.misconceptions:
                 old = profile.misconceptions.pop(concept)
+                for record_id, record in profile.misconception_records.items():
+                    if (
+                        record.get("concept") == concept
+                        and record.get("status") != "resolved"
+                    ):
+                        profile.misconception_records[record_id]["status"] = "resolved"
                 events.append(
                     MemoryEvent(
                         learner_id=profile.learner_id,
@@ -655,6 +697,23 @@ class EducationSessionOrchestrator:
                 interventions.append("bottom_out_explanation")
             else:
                 interventions.append("preserve_productive_struggle")
+        if classified["intent"] == "request_socratic":
+            question = SocraticQuestion.follow_up(
+                concept,
+                turn=int(profile.turn_count + 1),
+            )
+            routed = {
+                **routed,
+                "route": "socratic_questioning",
+                "strategy": "one_question_at_a_time",
+                "graph_id": None,
+            }
+            pedagogy["socratic"] = {
+                "question": question.question,
+                "turn": question.turn,
+                "expected_answer_type": question.expected_answer_type,
+                "one_question_per_turn": True,
+            }
 
         graph_inputs: dict[str, Any] = {}
         if routed["graph_id"] == "edu.rag-explain.graph":
@@ -674,6 +733,11 @@ class EducationSessionOrchestrator:
                     "audience": profile.grade_band,
                     "material_path": material_path_for_concept(concept),
                     "focus_terms": sorted(set(profile.known_terms + [concept])),
+                    "difficulty_mix": {
+                        "easy": self.policy.difficulty_easy_count,
+                        "medium": self.policy.difficulty_medium_count,
+                        "hard": self.policy.difficulty_hard_count,
+                    },
                 }
             )
         elif routed["graph_id"] == "edu.generate-quiz.graph":
@@ -720,6 +784,31 @@ class EducationSessionOrchestrator:
                 "last_update": mastery_event,
             }
             pedagogy["knowledge_tracing"]["last_update"] = mastery_event
+        if classified["intent"] == "report_understanding":
+            retention_item = self.retention.schedule_concept(
+                concept,
+                at_turn=profile.turn_count,
+                initial_mastery=profile.mastery.get(concept, 0.0),
+            )
+            pedagogy["delayed_post_test"] = {
+                **retention_item,
+                "transfer_gate": self.policy.transfer_gate,
+            }
+        if classified["intent"] in {"submit_answer", "request_progress"} and self.retention.due(
+            concept,
+            current_turn=profile.turn_count,
+        ):
+            routed = {
+                **routed,
+                "route": "delayed_post_test",
+                "strategy": "retention_transfer_check",
+                "graph_id": "edu.generate-quiz.graph",
+            }
+            pedagogy["delayed_post_test"]["action"] = "due_now"
+        pedagogy["mathtutor_task"] = classify_mathtutor_task(
+            turn.text,
+            intent=classified["intent"],
+        )
         self.memory.save(profile, memory_events)
         return EducationPlan(
             turn_id=turn.turn_id,

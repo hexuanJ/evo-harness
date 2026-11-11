@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.24
+# EvoHarness Architecture v0.25
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -53,6 +53,8 @@ EvoHarness is a small, auditable agent runtime.
     misconception-aware depth reduction and prerequisite mastery gating.
 25. Context Fidelity Plane: deterministic critical-entity retention checks for
     compaction, with lost entities exposed in trace events.
+26. Tutor Benchmark Plane: MathTutorBench-style task labels, structured
+    misconception records, delayed post-tests and quiz difficulty mixes.
 
 ## Current loop
 

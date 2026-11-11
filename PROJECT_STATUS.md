@@ -772,3 +772,42 @@ python3 scripts/check_env.py
   post-compaction tail remains over budget.
 
 - Current regression: 139 tests passed.
+
+## v0.25 MathTutor Alignment and Structured Misconceptions
+
+### Structured misconceptions
+
+- Added `MisconceptionRecord`.
+- Added stable misconception ids.
+- Added concept, statement, source example, root cause, diagnostic signals,
+  remediation actions and active/resolved status.
+- Added rule-based root-cause classes for plant/animal cell confusion,
+  denominator-size mistakes, missing photosynthesis inputs and
+  force-maintains-motion misconceptions.
+- Learner profile now persists structured records in addition to the legacy
+  string map for backward compatibility.
+
+### MathTutorBench-style task alignment
+
+- Added seven task labels:
+  problem_solving, socratic_questioning,
+  student_solution_correctness, student_mistake_location,
+  student_mistake_correction, hint_quality and pedagogical_feedback.
+- Added deterministic turn classification.
+- Every `EducationPlan.pedagogy.mathtutor_task` records its task label.
+
+### Socratic and delayed learning
+
+- Added `request_socratic` intent.
+- Added one-question-at-a-time routing and deterministic follow-up questions.
+- Added `RetentionScheduler`.
+- Added delayed post-test scheduling after report-understanding.
+- Added due-turn routing for submit/progress turns.
+- Added retained and transferred result summaries.
+
+### Quiz and BKT calibration
+
+- Added quiz `difficulty_mix` with easy/medium/hard counts.
+- Added dependency-free BKT grid calibration over L0, learn, guess and slip.
+
+- Current regression: 142 tests passed.

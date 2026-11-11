@@ -47,3 +47,14 @@ remediation interventions.
 
 `EducationPlan.pedagogy` now exposes current BKT state, BKT update deltas,
 hint-ladder level / bottom-out decision, and missing prerequisites.
+
+## v0.25 extensions
+
+- Structured misconception records now include root cause, diagnostic signals,
+  remediation and status.
+- `BayesianKnowledgeTracing.calibrate` fits L0 / learn / guess / slip by grid
+  search over labelled answer sequences.
+- `MATHTUTOR_TASKS` and `classify_mathtutor_task` align turns with the seven
+  MathTutorBench-style task labels.
+- `RetentionScheduler` schedules delayed post-tests and computes retention and
+  transfer rates.

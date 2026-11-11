@@ -1,4 +1,4 @@
-# EvoHarness v0.24
+# EvoHarness v0.25
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -239,6 +239,25 @@ evo-harness education-rsi approve <candidate_id> \
 ```
 
 candidate 只允许小范围调整教学阈值，例如 retrieval top-k、最低证据数、低掌握度阈值和最大提示深度。系统会在同一批教育 episode 下重放 baseline / candidate，任何 episode pass rate、route accuracy、evidence sufficiency、retrieval recall 等指标回退都会拒绝。通过重放的候选也仍需人工审批，再写入带哈希校验的 active policy pointer。
+
+## v0.25 MathTutor 对齐、误解结构化与延迟后测
+
+教育专业化继续从“工程阈值”走向“教学法对象”：
+
+1. 误解从字符串升级为 `MisconceptionRecord`，包含 stable id、概念、学生原话、
+   root cause、diagnostic signals、remediation actions 和 active/resolved 状态。
+2. 对齐 MathTutorBench 风格的七类任务标签：problem solving、socratic
+   questioning、student solution correctness、mistake location、mistake
+   correction、hint quality、pedagogical feedback。每轮 plan 记录
+   `mathtutor_task`。
+3. 新增 `request_socratic`，路由到一次只问一个问题的 `one_question_at_a_time`。
+4. 新增 delayed post-test：学生报告理解后自动调度；到期后 submit/progress 可
+   进入 retention/transfer check。
+5. 新增 BKT 参数 grid calibration，可从 labelled answer sequence 估计
+   L0 / learn / guess / slip。
+6. quiz graph input 新增 `difficulty_mix`（easy/medium/hard）。
+
+当前 142 项测试通过。
 
 ## v0.24 教育教学法构件与上下文压缩保真
 

@@ -7,7 +7,9 @@ mastery changed and must work from cold-start, not from a large answer sequence.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+import math
+import re
 from typing import Any
 
 
@@ -83,6 +85,83 @@ class BayesianKnowledgeTracing:
             )
         return self.skills[concept]
 
+    def calibrate(
+        self,
+        sequences: dict[str, list[bool]],
+        *,
+        priors: dict[str, float] | None = None,
+    ) -> dict[str, Any]:
+        """Fit BKT parameters by grid search without external dependencies."""
+
+        best = {
+            "log_likelihood": float("-inf"),
+            "initial_knowledge": self.parameters.initial_knowledge,
+            "learn_rate": self.parameters.learn_rate,
+            "guess_rate": self.parameters.guess_rate,
+            "slip_rate": self.parameters.slip_rate,
+            "observations": 0,
+        }
+        l0_values = [0.10, 0.20, 0.30, 0.40, 0.50]
+        learn_values = [0.05, 0.10, 0.15, 0.20, 0.30]
+        guess_values = [0.10, 0.15, 0.20, 0.25]
+        slip_values = [0.05, 0.10, 0.15, 0.20]
+        for initial in l0_values:
+            for learn in learn_values:
+                for guess in guess_values:
+                    for slip in slip_values:
+                        parameters = BKTParameters(
+                            initial_knowledge=initial,
+                            learn_rate=learn,
+                            guess_rate=guess,
+                            slip_rate=slip,
+                        )
+                        log_likelihood = 0.0
+                        observations = 0
+                        for concept, outcomes in sequences.items():
+                            probability = (
+                                priors or {}
+                            ).get(concept, parameters.initial_knowledge)
+                            for correct in outcomes:
+                                probability = min(1.0, max(0.0, float(probability)))
+                                if correct:
+                                    probability_known = probability * (1.0 - slip)
+                                    probability_unknown = (1.0 - probability) * guess
+                                else:
+                                    probability_known = probability * slip
+                                    probability_unknown = (
+                                        (1.0 - probability) * (1.0 - guess)
+                                    )
+                                denominator = probability_known + probability_unknown
+                                likelihood = (
+                                    probability_known / denominator
+                                    if correct
+                                    else probability_unknown / denominator
+                                )
+                                log_likelihood += math.log(max(likelihood, 1e-12))
+                                posterior = probability_known / denominator
+                                probability = posterior + learn * (1.0 - posterior)
+                                observations += 1
+                        if log_likelihood > best["log_likelihood"]:
+                            best.update(
+                                {
+                                    "log_likelihood": round(log_likelihood, 8),
+                                    "initial_knowledge": initial,
+                                    "learn_rate": learn,
+                                    "guess_rate": guess,
+                                    "slip_rate": slip,
+                                    "observations": observations,
+                                }
+                            )
+        fitted = BKTParameters(
+            initial_knowledge=best["initial_knowledge"],
+            learn_rate=best["learn_rate"],
+            guess_rate=best["guess_rate"],
+            slip_rate=best["slip_rate"],
+        )
+        self.parameters = fitted
+        self.skills.clear()
+        return {**best, "method": "grid_search", "fitted_parameters": fitted}
+
 
 class HintLadder:
     """Five-level elicitation ladder; bottom-out is a negative health signal."""
@@ -147,3 +226,201 @@ class PrerequisiteGate:
             item for item in dependencies
             if float(mastery.get(item, 0.0)) < gate
         ]
+
+
+@dataclass
+class MisconceptionRecord:
+    misconception_id: str
+    concept: str
+    statement: str
+    source_example: str = ""
+    root_cause: str = "uncategorized"
+    diagnostic_signals: list[str] = field(default_factory=list)
+    remediation: list[str] = field(default_factory=list)
+    status: str = "active"
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def build_misconception_record(
+    *,
+    concept: str,
+    statement: str,
+    source_example: str = "",
+) -> MisconceptionRecord:
+    text = f"{concept} {statement}".lower()
+    signals: list[str] = []
+    remediation: list[str] = []
+    root_cause = "uncategorized"
+    rules = [
+        (
+            ("细胞壁", "叶绿体", "动物细胞"),
+            "confuses_plant_and_animal_cells",
+            ["contrast_plant_animal_cell"],
+            ["contrast_table", "structure_function_check"],
+        ),
+        (
+            ("分母越大", "分数越大"),
+            "denominator_size_misconception",
+            ["equal_whole_check"],
+            ["visual_fraction_model", "same_denominator_items"],
+        ),
+        (
+            ("只需要光", "不需要二氧化碳", "不需要水"),
+            "photosynthesis_inputs_misconception",
+            ["input_output_check"],
+            ["reaction_diagram", "missing_input_probe"],
+        ),
+        (
+            ("运动必须受力", "力维持运动"),
+            "force_maintains_motion_misconception",
+            ["frictionless_limit_case"],
+            ["motion_diagram", "force_identification"],
+        ),
+    ]
+    for keywords, cause, found_signals, found_remediation in rules:
+        if any(keyword in text for keyword in keywords):
+            root_cause = cause
+            signals = list(found_signals)
+            remediation = list(found_remediation)
+            break
+    misconception_id = "mcp-" + re.sub(
+        r"[^a-z0-9]+",
+        "-",
+        f"{concept}-{root_cause}".lower(),
+    ).strip("-")[:60]
+    return MisconceptionRecord(
+        misconception_id=misconception_id,
+        concept=concept,
+        statement=statement,
+        source_example=source_example,
+        root_cause=root_cause,
+        diagnostic_signals=signals,
+        remediation=remediation,
+    )
+
+
+@dataclass(frozen=True)
+class SocraticQuestion:
+    concept: str
+    turn: int
+    question: str
+    expected_answer_type: str
+
+    @classmethod
+    def first(cls, concept: str) -> "SocraticQuestion":
+        return cls(
+            concept=concept,
+            turn=1,
+            question=f"先用一句话说明：你认为{concept}最核心的作用是什么？",
+            expected_answer_type="short_explanation",
+        )
+
+    @classmethod
+    def follow_up(cls, concept: str, turn: int) -> "SocraticQuestion":
+        prompts = {
+            2: f"你刚才的说法里，哪个结构或条件最重要？为什么？",
+            3: f"如果缺少这个结构或条件，{concept}会发生什么变化？",
+            4: f"举一个生活或实验中的例子来支持你的解释。",
+        }
+        return cls(
+            concept=concept,
+            turn=turn,
+            question=prompts.get(turn, f"现在你能更准确地定义{concept}吗？"),
+            expected_answer_type="short_explanation",
+        )
+
+
+@dataclass
+class RetentionScheduler:
+    delay_turns: int = 5
+    transfer_gate: float = 0.80
+    schedule: dict[str, dict[str, Any]] = field(default_factory=dict)
+    results: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+
+    def schedule_concept(
+        self,
+        concept: str,
+        *,
+        at_turn: int,
+        initial_mastery: float,
+    ) -> dict[str, Any]:
+        item = {
+            "concept": concept,
+            "mastered_at_turn": at_turn,
+            "due_turn": at_turn + self.delay_turns,
+            "initial_mastery": round(float(initial_mastery), 6),
+            "status": "scheduled",
+        }
+        self.schedule[concept] = item
+        return item
+
+    def due(
+        self,
+        concept: str,
+        *,
+        current_turn: int,
+    ) -> bool:
+        item = self.schedule.get(concept)
+        return bool(item and current_turn >= int(item.get("due_turn", 0)))
+
+    def record(
+        self,
+        concept: str,
+        *,
+        correct: bool,
+        transferred: bool,
+        mastery: float,
+    ) -> dict[str, Any]:
+        result = {
+            "correct": bool(correct),
+            "transferred": bool(transferred),
+            "mastery": round(float(mastery), 6),
+            "retained": bool(correct and mastery >= self.transfer_gate),
+        }
+        self.results.setdefault(concept, []).append(result)
+        if self.schedule.get(concept):
+            self.schedule[concept]["status"] = (
+                "passed" if correct and transferred else "needs_review"
+            )
+        return result
+
+    @staticmethod
+    def summarize(results: list[dict[str, Any]]) -> dict[str, float | int]:
+        count = len(results)
+        retained = sum(int(item["retained"]) for item in results)
+        transferred = sum(int(item["transferred"]) for item in results)
+        return {
+            "count": count,
+            "retention_rate": retained / count if count else 0.0,
+            "transfer_rate": transferred / count if count else 0.0,
+        }
+
+
+MATHTUTOR_TASKS = {
+    "problem_solving": "solve the task correctly",
+    "socratic_questioning": "guide thinking with one question at a time",
+    "student_solution_correctness": "judge whether a learner step is correct",
+    "student_mistake_location": "identify the first faulty step",
+    "student_mistake_correction": "repair the identified misconception",
+    "hint_quality": "provide progressive hints without bottoming out early",
+    "pedagogical_feedback": "give actionable feedback aligned to learner state",
+}
+
+
+def classify_mathtutor_task(text: str, *, intent: str | None = None) -> str:
+    normalized = text.lower()
+    if intent == "request_hint":
+        return "hint_quality"
+    if intent in {"submit_answer"} or any(word in normalized for word in ("我的答案", "答案是")):
+        return "student_solution_correctness"
+    if any(word in normalized for word in ("哪一步", "错在哪", "哪里错了")):
+        return "student_mistake_location"
+    if any(word in normalized for word in ("应该怎么改", "怎么纠正", "改正")):
+        return "student_mistake_correction"
+    if any(word in normalized for word in ("苏格拉底", "提问引导", "不要直接给答案")):
+        return "socratic_questioning"
+    if intent in {"request_explanation", "request_practice"}:
+        return "problem_solving"
+    return "pedagogical_feedback"

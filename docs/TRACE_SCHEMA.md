@@ -198,3 +198,6 @@ circuit_breaker
 
 Approval is intentionally not ablatable. Safety governance is the baseline, not
 an experimental feature.
+
+Education plans also expose a semantic `mathtutor_task` label.  This is stored
+in eval reports rather than emitted as a separate trace event.
