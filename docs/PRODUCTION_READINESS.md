@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.22 result: **128 passed**.
+v0.23 result: **134 passed**.
 
 Additional real-model regression after the changes:
 
@@ -92,6 +92,11 @@ Additional real-model regression after the changes:
 | Learner simulator | adaptive explanation -> mastery-check path tested; cells quiz topically matched; failure path stops at learner frustration threshold |
 | RAG retrieval benchmark | education corpus 5 cases: recall@3 1.0, term recall 1.0, exact top-1 0.8, MRR 0.9, citation metadata validity 1.0 |
 | MCP bridge | stdio initialize/tools-list/tools-call tests; remote tool schema rejected before call; external approval required |
+| Graph stability framework | repeated runs, pass@k, pass^k, consistency, duration/token stdev, unstable-case count |
+| Education stability smoke | 2 cases x 5 runs: pass@5 1.0, pass^5 1.0, consistency 1.0, mean duration 13.4742s stdev 1.3423, mean tokens 3284.5 stdev 205.77 |
+| Expanded RAG benchmark | 24 docs / 25 hard queries; expanded BM25 recall@3 1.0, exact top-1 0.92, MRR 0.9533; pure BM25 exact top-1 1.0, MRR 1.0 |
+| Circuit breaker | opens after repeated tool failures, emits trace events, enters half-open after cooldown |
+| Cost circuit | policy supports max_total_cost/cost_currency with pricing-known enforcement |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly

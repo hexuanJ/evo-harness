@@ -72,6 +72,17 @@ class AgentLoop:
         )
         self.cost_calculator = cost_calculator or CostCalculator()
 
+    def _cost_budget_reached(self, total_cost: dict[str, Any]) -> bool:
+        if self.policy.max_total_cost is None:
+            return False
+        if not total_cost.get("pricing_known", False):
+            return False
+        if total_cost.get("currency", "USD") != self.policy.cost_currency:
+            return False
+        return float(total_cost.get("amount", 0.0)) >= float(
+            self.policy.max_total_cost
+        )
+
     async def _emit(
         self,
         run_id: str,
@@ -151,10 +162,25 @@ class AgentLoop:
         final_message = ""
 
         for step in range(self.policy.max_steps):
-            if (
+            token_budget_reached = (
                 self.policy.max_total_tokens is not None
                 and total_usage["total_tokens"] >= self.policy.max_total_tokens
-            ):
+            )
+            cost_budget_reached = self._cost_budget_reached(total_cost)
+            if cost_budget_reached:
+                await self._emit(
+                    run_id,
+                    f"{self.lifecycle_prefix}.stopped.cost_budget",
+                    {
+                        "max_total_cost": self.policy.max_total_cost,
+                        "cost_currency": self.policy.cost_currency,
+                        "total_usage": total_usage,
+                        "total_cost": total_cost,
+                    },
+                )
+                final_message = "已达到成本预算上限，运行被停止。"
+                break
+            if token_budget_reached:
                 await self._emit(
                     run_id,
                     f"{self.lifecycle_prefix}.stopped.token_budget",
@@ -233,7 +259,7 @@ class AgentLoop:
                     parent_id=req_event.event_id,
                 )
 
-                if (
+                if self._cost_budget_reached(total_cost) or (
                     self.policy.max_total_tokens is not None
                     and total_usage["total_tokens"] >= self.policy.max_total_tokens
                 ):
@@ -241,14 +267,26 @@ class AgentLoop:
                     # unanswered. The top-of-loop gate prevents the next model
                     # request. A final no-tool response may complete normally.
                     if tool_calls:
-                        await self._emit(
-                            run_id,
-                            f"{self.lifecycle_prefix}.stopped.token_budget",
-                            {
-                                "max_total_tokens": self.policy.max_total_tokens,
-                                "total_usage": total_usage,
-                            },
-                        )
+                        if self._cost_budget_reached(total_cost):
+                            await self._emit(
+                                run_id,
+                                f"{self.lifecycle_prefix}.stopped.cost_budget",
+                                {
+                                    "max_total_cost": self.policy.max_total_cost,
+                                    "cost_currency": self.policy.cost_currency,
+                                    "total_usage": total_usage,
+                                    "total_cost": total_cost,
+                                },
+                            )
+                        else:
+                            await self._emit(
+                                run_id,
+                                f"{self.lifecycle_prefix}.stopped.token_budget",
+                                {
+                                    "max_total_tokens": self.policy.max_total_tokens,
+                                    "total_usage": total_usage,
+                                },
+                            )
 
             messages.append(message)
 
@@ -359,6 +397,18 @@ class AgentLoop:
                             },
                             parent_id=req_event.event_id,
                         )
+                    if execution.circuit_open:
+                        await self._emit(
+                            run_id,
+                            "tool.call.circuit.open",
+                            {
+                                "step": step,
+                                "call_id": call_id,
+                                "tool": name,
+                                "state": execution.circuit_state,
+                            },
+                            parent_id=req_event.event_id,
+                        )
                     if execution.timed_out:
                         await self._emit(
                             run_id,
@@ -422,6 +472,10 @@ class AgentLoop:
                         "injection_flags": (
                             execution.injection_flags if execution else []
                         ),
+                        "circuit_state": (
+                            execution.circuit_state if execution else "unknown"
+                        ),
+                        "ablations": execution.ablations if execution else [],
                     },
                     parent_id=req_event.event_id,
                 )

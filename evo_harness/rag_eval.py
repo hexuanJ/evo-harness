@@ -18,12 +18,14 @@ class RagEvalCase:
     query: str
     expected_chunk_ids: list[str] = field(default_factory=list)
     required_terms: list[str] = field(default_factory=list)
+    query_type: str = "base"
 
 
 @dataclass
 class RagEvalResult:
     case_id: str
     query: str
+    query_type: str
     top_k: int
     expected_chunk_ids: list[str]
     retrieved_chunk_ids: list[str]
@@ -36,6 +38,8 @@ class RagEvalResult:
     duration_seconds: float
     missing_chunks: list[str] = field(default_factory=list)
     missing_terms: list[str] = field(default_factory=list)
+    chunk_recall_at_k: dict[str, float] = field(default_factory=dict)
+    term_recall_at_k: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -79,6 +83,7 @@ def load_rag_eval_cases(path: str | Path) -> list[RagEvalCase]:
                 required_terms=[
                     str(item) for item in row.get("required_terms", [])
                 ],
+                query_type=str(row.get("query_type", "base")),
             )
         )
     if not cases:
@@ -117,6 +122,28 @@ def _citation_metadata_valid(results: list[dict[str, Any]]) -> bool:
     return bool(results) and all(required_keys.issubset(result) for result in results)
 
 
+def _recall_by_k(
+    *,
+    expected: list[str],
+    retrieved: list[str],
+    required_terms: list[str],
+    results: list[dict[str, Any]],
+    top_k: int,
+) -> tuple[dict[str, float], dict[str, float]]:
+    chunk_at_k: dict[str, float] = {}
+    term_at_k: dict[str, float] = {}
+    for k in sorted({1, 3, 5, top_k}):
+        prefix_results = results[:k]
+        prefix_ids = retrieved[:k]
+        found = [item for item in expected if item in prefix_ids]
+        term_recall, _missing = _term_recall(required_terms, prefix_results)
+        chunk_at_k[str(k)] = (
+            round(len(found) / len(expected), 6) if expected else 1.0
+        )
+        term_at_k[str(k)] = round(term_recall, 6)
+    return chunk_at_k, term_at_k
+
+
 def evaluate_retrieval_results(
     case: RagEvalCase,
     results: list[dict[str, Any]],
@@ -132,6 +159,13 @@ def evaluate_retrieval_results(
     found = [item for item in expected if item in retrieved[:top_k]]
     chunk_recall = len(found) / len(expected) if expected else 1.0
     term_recall, missing_terms = _term_recall(case.required_terms, top_results)
+    chunk_at_k, term_at_k = _recall_by_k(
+        expected=expected,
+        retrieved=retrieved,
+        required_terms=case.required_terms,
+        results=results,
+        top_k=top_k,
+    )
     exact_top1 = (
         1.0
         if expected and retrieved and retrieved[0] in expected
@@ -151,6 +185,7 @@ def evaluate_retrieval_results(
     return RagEvalResult(
         case_id=case.case_id,
         query=case.query,
+        query_type=case.query_type,
         top_k=top_k,
         expected_chunk_ids=expected,
         retrieved_chunk_ids=retrieved[:top_k],
@@ -163,6 +198,8 @@ def evaluate_retrieval_results(
         duration_seconds=round(time.monotonic() - started, 6),
         missing_chunks=missing_chunks,
         missing_terms=missing_terms,
+        chunk_recall_at_k=chunk_at_k,
+        term_recall_at_k=term_at_k,
     )
 
 
@@ -225,6 +262,34 @@ def run_rag_eval(
         results.append(result)
 
     count = len(results)
+    def mean_at(result_key: str, k: str) -> float:
+        return (
+            sum(float(item[result_key][k]) for item in [item.to_dict() for item in results])
+            / count
+            if count
+            else 0.0
+        )
+
+    query_types = sorted({item.query_type for item in results})
+    by_query_type: dict[str, dict[str, float | int]] = {}
+    for query_type in query_types:
+        subset = [item for item in results if item.query_type == query_type]
+        by_query_type[query_type] = {
+            "count": len(subset),
+            "chunk_recall": round(
+                sum(item.chunk_recall for item in subset) / len(subset), 6
+            ),
+            "term_recall": round(
+                sum(item.term_recall for item in subset) / len(subset), 6
+            ),
+            "exact_top1": round(
+                sum(item.exact_top1 for item in subset) / len(subset), 6
+            ),
+            "mrr": round(
+                sum(item.reciprocal_rank for item in subset) / len(subset), 6
+            ),
+            "pass_rate": round(sum(item.passed for item in subset) / len(subset), 6),
+        }
     summary = {
         "count": count,
         "pass_rate": sum(item.passed for item in results) / count if count else 0.0,
@@ -248,6 +313,15 @@ def run_rag_eval(
         "average_duration_seconds": (
             sum(item.duration_seconds for item in results) / count if count else 0.0
         ),
+        "chunk_recall_at_k": {
+            key: mean_at("chunk_recall_at_k", key) for key in ("1", "3", "5")
+            if str(top_k) >= key
+        },
+        "term_recall_at_k": {
+            key: mean_at("term_recall_at_k", key) for key in ("1", "3", "5")
+            if str(top_k) >= key
+        },
+        "by_query_type": by_query_type,
     }
     return RagEvalReport(
         index_id=index.index_id,

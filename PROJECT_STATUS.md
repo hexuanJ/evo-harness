@@ -685,3 +685,61 @@ python3 scripts/check_env.py
   significant leaderboard result.
 
 - Current regression: 128 tests passed.
+
+## v0.23 Stability, Circuit Breaker, Ablation and Trace Schema
+
+### Repeated-run stability
+
+- Added `graph eval run --repeats`.
+- Added `graph eval stability`.
+- Added single-run pass rate, `pass@k`, strict `pass^k`, per-case consistency,
+  unstable-case count, duration stdev, token stdev and tool-error rate.
+- Added JSON/Markdown stability reports.
+- Updated education benchmark script with `REPEATS`.
+- Ran a real education 2-case×5 smoke:
+  - pass@5 = 1.0000;
+  - pass^5 = 1.0000;
+  - consistency = 1.0000;
+  - mean duration = 13.4742s, stdev = 1.3423;
+  - mean tokens = 3284.5, stdev = 205.77;
+  - unstable cases = 0.
+  This is runner smoke, not the requested full 12-case×5 result.
+
+### Execution circuit breaker and ablation
+
+- Added `ToolCircuitBreaker` with closed/open/half-open states.
+- Default threshold is 3 consecutive failures; cooldown is configurable.
+- Added `tool.call.circuit.open` and `graph.tool.circuit.open`.
+- Added failed-call counts and cooldown state to the executor result.
+- Added controlled ablation flags: `schema_validation`, `timeout`, `retry`,
+  `content_guard`, `circuit_breaker`.
+- Added `graph eval run --ablate`; approval cannot be ablated.
+
+### Cost circuit
+
+- Added policy `max_total_cost` and `cost_currency`.
+- Added session-level stop when pricing is known and estimated cost reaches the
+  configured cap.
+- Token/cost stop events now include total usage and total estimated cost.
+
+### RAG hard retrieval benchmark
+
+- Added 24 educational Markdown documents.
+- Added 25 hard retrieval queries across synonym, abbreviation, multi-hop,
+  cross-document, noise and terminology types.
+- Added per-k recall and per-query-type aggregates.
+- Results:
+  - query-expanded BM25: recall@3 1.0, exact top-1 0.92, MRR 0.9533;
+  - pure BM25: recall@3 1.0, exact top-1 1.0, MRR 1.0;
+  - noise queries: expanded exact top-1 0.6, pure BM25 1.0.
+  This useful negative result prevents unconditional query-expansion promotion.
+
+### Trace schema
+
+- Added `docs/TRACE_SCHEMA.md`.
+- Mapped trace semantics to message, tool_call, tool_result, state_change,
+  diagnostic and final_outcome.
+- Documented the event envelope, key fields, trigger points and consumers.
+- Documented circuit and ablation fields.
+
+- Current regression: 134 tests passed.

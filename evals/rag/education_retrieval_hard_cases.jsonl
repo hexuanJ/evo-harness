@@ -1,0 +1,25 @@
+{"case_id":"syn-photo","query":"绿色植物如何把光能变成养分","expected_chunk_ids":["photosynthesis---1-1"],"required_terms":["光合作用"],"query_type":"synonym"}
+{"case_id":"syn-inherit","query":"亲代把性状传给下一代依靠什么物质","expected_chunk_ids":["dna-dna--1-1"],"required_terms":["DNA"],"query_type":"synonym"}
+{"case_id":"syn-surface","query":"同样的体积下，为什么铁块比木块重","expected_chunk_ids":["density---1-1"],"required_terms":["密度"],"query_type":"synonym"}
+{"case_id":"syn-force","query":"扔出去的球为什么能继续飞行","expected_chunk_ids":["newton_laws---1-1"],"required_terms":["牛顿"],"query_type":"synonym"}
+{"case_id":"syn-neutral","query":"酸和碱混合后会得到什么类型的产物","expected_chunk_ids":["acids_bases---1-1"],"required_terms":["中和反应"],"query_type":"synonym"}
+{"case_id":"abbr-dna","query":"DNA 双螺旋携带什么","expected_chunk_ids":["dna-dna--1-1"],"required_terms":["遗传信息"],"query_type":"abbreviation"}
+{"case_id":"abbr-ph","query":"pH 数值小于 7 的液体是哪一类","expected_chunk_ids":["acids_bases---1-1"],"required_terms":["酸性"],"query_type":"abbreviation"}
+{"case_id":"abbr-co2","query":"二氧化碳在绿色植物养分制造里有什么作用","expected_chunk_ids":["photosynthesis---1-1"],"required_terms":["光合作用"],"query_type":"abbreviation"}
+{"case_id":"abbr-atom","query":"原子序数表示的是哪个粒子数","expected_chunk_ids":["periodic_table---1-1"],"required_terms":["质子数"],"query_type":"abbreviation"}
+{"case_id":"multi-oxygen","query":"植物释放的氧气之后可能被动物的哪个生命过程利用","expected_chunk_ids":["photosynthesis---1-1","cellular_respiration---1-1"],"required_terms":["光合作用","细胞呼吸"],"query_type":"multi_hop"}
+{"case_id":"multi-energy","query":"生态系统中生产者制造的有机物怎样进入消费者","expected_chunk_ids":["ecosystem---1-1","food_chain---1-1"],"required_terms":["生产者","食物链"],"query_type":"multi_hop"}
+{"case_id":"multi-water-sun","query":"太阳辐射怎样推动地表水返回大气","expected_chunk_ids":["water_cycle---1-1"],"required_terms":["蒸发"],"query_type":"multi_hop"}
+{"case_id":"multi-copy-divide","query":"细胞数量增加时遗传物质为什么要先复制","expected_chunk_ids":["cell_division---1-1","dna-dna--1-1"],"required_terms":["细胞分裂","遗传物质"],"query_type":"multi_hop"}
+{"case_id":"cross-producer-food","query":"生态系统的生产者通常处在食物链哪个位置","expected_chunk_ids":["ecosystem---1-1","food_chain---1-1"],"required_terms":["生产者","食物链"],"query_type":"cross_document"}
+{"case_id":"cross-cell-energy","query":"植物制造养分和分解有机物释放能量的关系","expected_chunk_ids":["photosynthesis---1-1","cellular_respiration---1-1"],"required_terms":["光合作用","细胞呼吸"],"query_type":"cross_document"}
+{"case_id":"cross-water-solar","query":"太阳系行星运动和水循环的驱动来源有什么不同","expected_chunk_ids":["solar_system---1-1","water_cycle---1-1"],"required_terms":["太阳系","水循环"],"query_type":"cross_document"}
+{"case_id":"cross-static-mean","query":"极端值会影响哪一种集中趋势指标","expected_chunk_ids":["statistics_mean---1-1"],"required_terms":["平均数"],"query_type":"cross_document"}
+{"case_id":"noise-cell-classroom","query":"在教室复习生物课时，哪个结构控制物质进出细胞","expected_chunk_ids":["cells---1-1"],"required_terms":["细胞膜"],"query_type":"noise"}
+{"case_id":"noise-triangle-homework","query":"写作业时判断三条线段能否组成三角形要看什么","expected_chunk_ids":["triangles---1-1"],"required_terms":["两边之和"],"query_type":"noise"}
+{"case_id":"noise-map-travel","query":"旅游看地图时经线和纬线怎样描述位置","expected_chunk_ids":["maps_coordinates---1-1"],"required_terms":["经度","纬度"],"query_type":"noise"}
+{"case_id":"noise-magnet-fridge","query":"冰箱贴吸在门上可以用什么磁场规律解释","expected_chunk_ids":["magnetism---1-1"],"required_terms":["磁极"],"query_type":"noise"}
+{"case_id":"noise-equation-test","query":"考试中解一元一次方程时移项要注意什么","expected_chunk_ids":["linear_equation---1-1"],"required_terms":["移项"],"query_type":"noise"}
+{"case_id":"term-solid-gas","query":"冰直接变成水蒸气属于什么物态变化","expected_chunk_ids":["states_of_matter---1-1"],"required_terms":["升华"],"query_type":"terminology"}
+{"case_id":"term-tectonic","query":"板块碰撞边界常形成哪种地形","expected_chunk_ids":["plate_tectonics---1-1"],"required_terms":["山脉"],"query_type":"terminology"}
+{"case_id":"term-independent","query":"连续抛硬币后下一次正面概率是否会改变","expected_chunk_ids":["probability---1-1"],"required_terms":["独立"],"query_type":"terminology"}

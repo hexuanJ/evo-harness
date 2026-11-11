@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.22
+# EvoHarness Architecture v0.23
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -46,6 +46,9 @@ EvoHarness is a small, auditable agent runtime.
 22. Tool Interop Plane: stdio MCP discovery/calling projected into the native
     ToolRegistry; remote calls remain inside schema, approval, timeout, redaction
     and trace governance.
+23. Reliability Plane: repeated graph-eval execution, pass@k / pass^k, per-case
+    consistency, token/duration variance, executor circuit breaking and single-
+    variable ablation metadata.
 
 ## Current loop
 
@@ -77,8 +80,8 @@ User task
 1. Embedding / hybrid retrieval behind the same RAG tool contract, compared on
    the new retrieval benchmark.
 2. HTTP MCP transport and reconnect/session lifecycle hardening.
-3. Naive-ReAct baseline runs on larger deterministic subsets, followed by
-   harness ablation experiments.
+3. Naive-ReAct baseline runs on larger deterministic subsets and the full
+   12-case education set repeated five times.
 4. Signed approval payloads and external approval-service integration.
 5. Generalize RSI candidate patches to skill prompts and graph definitions.
 6. Teacher-facing rubric signals inside the promotion gate.

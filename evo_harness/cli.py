@@ -71,6 +71,7 @@ from .policy import default_policy
 from .promotion import RoutingPromotionStore
 from .rag import BM25RagSearch, RagIndex, ingest_directory, rag_search
 from .rag_eval import run_rag_eval
+from .stability import analyze_stability, render_stability, save_stability_report
 from .routing_experiment import (
     RoutingExperiment,
     RoutingVariant,
@@ -118,6 +119,7 @@ def build_graph_runner(
     require_approval: list[str] | None = None,
     model_routing: Path | str | None = None,
     cost_config: Path | str | None = None,
+    executor_ablations: set[str] | None = None,
 ) -> GraphRunner:
     policy = default_policy(workspace)
     if require_approval:
@@ -144,6 +146,7 @@ def build_graph_runner(
         approval_provider=provider,
         model_router=model_router,
         cost_calculator=cost,
+        executor_ablations=executor_ablations,
     )
 
 
@@ -566,6 +569,8 @@ async def async_graph_eval_run(
     cost_config: Path | str | None = None,
     use_active_routing: bool = False,
     promotions_root: Path | None = None,
+    executor_ablations: set[str] | None = None,
+    repeats: int = 1,
 ) -> None:
     if model_routing is None:
         model_routing = active_model_routing_for(
@@ -595,6 +600,7 @@ async def async_graph_eval_run(
         inputs_override=inputs,
         limit=limit,
         offset=offset,
+        repeats=repeats,
     )
     print_graph_eval_reports(reports)
 
@@ -625,6 +631,25 @@ def graph_eval_summary(
     if save:
         print(f"JSON summary: {json_path}")
         print(f"Markdown summary: {md_path}")
+
+
+def graph_eval_stability(
+    reports_dir: Path,
+    k: int | None,
+    save: bool,
+) -> None:
+    report = analyze_stability(reports_dir=reports_dir, k=k)
+    if save:
+        output_root = Path(".evo/graph_eval_stability")
+        json_path, md_path = save_stability_report(report, output_root)
+    else:
+        json_path = Path("<stdout>")
+        md_path = Path("<stdout>")
+    print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    print(f"\n{render_stability(report)}")
+    if save:
+        print(f"JSON report: {json_path}")
+        print(f"Markdown report: {md_path}")
 
 
 async def async_graph_routing_experiment(
@@ -952,6 +977,7 @@ async def async_tutor_turn(
             workspace,
             model_routing=model_routing,
             cost_config=cost_config,
+            executor_ablations=executor_ablations,
         )
         graph_result = await runner.run(graph, plan.graph_inputs)
         feedback = extract_graph_feedback(graph_result, workspace=workspace)
@@ -2195,6 +2221,41 @@ def main() -> None:
         default=".evo/routing_promotions",
         help="Routing promotion store root",
     )
+    graph_eval_run_parser.add_argument(
+        "--repeats",
+        type=int,
+        default=1,
+        help="Repeat every case N times for pass@k / pass^k analysis",
+    )
+    graph_eval_run_parser.add_argument(
+        "--ablate",
+        action="append",
+        default=[],
+        help=(
+            "Disable one execution mechanism for a single-variable experiment; "
+            "repeatable: schema_validation,timeout,retry,content_guard,circuit_breaker"
+        ),
+    )
+
+    graph_eval_stability_parser = graph_eval_sub.add_parser(
+        "stability",
+        help="Aggregate repeated graph eval reports into pass@k and pass^k",
+    )
+    graph_eval_stability_parser.add_argument(
+        "--reports-dir",
+        default=".evo/graph_evals",
+        help="Directory containing graph eval report JSON files",
+    )
+    graph_eval_stability_parser.add_argument(
+        "--k",
+        type=int,
+        help="Use the first k reports per case; default is the observed minimum",
+    )
+    graph_eval_stability_parser.add_argument(
+        "--save",
+        action="store_true",
+        help="Save JSON and Markdown stability reports",
+    )
 
     routing_ab_parser = graph_eval_sub.add_parser(
         "routing-ab",
@@ -2755,6 +2816,8 @@ def main() -> None:
                             cost_config=args.cost_config,
                             use_active_routing=args.use_active_routing,
                             promotions_root=Path(args.promotions_root).resolve(),
+                            executor_ablations=set(args.ablate),
+                            repeats=args.repeats,
                         )
                     )
                 except (FileNotFoundError, KeyError, ValueError) as exc:
@@ -2799,6 +2862,16 @@ def main() -> None:
                             candidate_cost_config=args.candidate_cost_config,
                             limit=args.limit,
                         )
+                    )
+                except (FileNotFoundError, ValueError) as exc:
+                    parser.error(str(exc))
+
+            if args.graph_eval_command == "stability":
+                try:
+                    graph_eval_stability(
+                        reports_dir=Path(args.reports_dir).resolve(),
+                        k=args.k,
+                        save=args.save,
                     )
                 except (FileNotFoundError, ValueError) as exc:
                     parser.error(str(exc))

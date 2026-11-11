@@ -1,4 +1,4 @@
-# EvoHarness v0.22
+# EvoHarness v0.23
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -239,6 +239,35 @@ evo-harness education-rsi approve <candidate_id> \
 ```
 
 candidate 只允许小范围调整教学阈值，例如 retrieval top-k、最低证据数、低掌握度阈值和最大提示深度。系统会在同一批教育 episode 下重放 baseline / candidate，任何 episode pass rate、route accuracy、evidence sufficiency、retrieval recall 等指标回退都会拒绝。通过重放的候选也仍需人工审批，再写入带哈希校验的 active policy pointer。
+
+## v0.23 稳定性、熔断、消融钩子与 Trace Schema
+
+针对“单次运行不能说明可靠性”的问题，新增 `graph eval run --repeats` 和
+`graph eval stability`。它能从既有 JSON report 聚合 single-run pass rate、
+`pass@k`、严格可靠性 `pass^k`、per-case consistency、duration/token variance、
+tool errors 和 unstable case。教育 2-case×5 次 smoke：pass@5 和 pass^5 均为
+`1.0000`，consistency `1.0000`，mean duration `13.4742s`（stdev `1.3423`），
+mean tokens `3284.5`（stdev `205.77`）。这是可靠性框架 smoke，不是 12-case
+pass^5 结论。
+
+执行面新增 tool circuit breaker：同一工具连续失败达到阈值后短路，trace 记录
+`tool.call.circuit.open` / `graph.tool.circuit.open`，冷却后进入 half-open。
+策略层新增 `max_total_cost` / `cost_currency`，pricing known 时可在 session
+级停止；token/cost stop 事件都带 total usage/cost。另新增 `--ablate`，
+可单变量关闭 `schema_validation`、`timeout`、`retry`、`content_guard`、
+`circuit_breaker`，approval 不可关闭。
+
+新增 `docs/TRACE_SCHEMA.md`，把 JSONL trace 映射到 message / tool_call /
+tool_result / state_change / diagnostic / final_outcome 六类语义，并列出
+envelope、字段、事件触发时机和消费者。
+
+RAG benchmark 扩展为 24-doc / 25-query，区分 synonym、abbreviation、multi-hop、
+cross-document、noise、terminology。query-expanded BM25：recall@3 `1.0`、
+exact top-1 `0.92`、MRR `0.9533`；纯 BM25：recall@3 `1.0`、exact top-1
+`1.0`、MRR `1.0`。noise query 上 expansion 把 exact top-1 从 `1.0` 降到
+`0.6`，说明 query expansion 在小语料噪声 query 上会伤害精度。
+
+当前 134 项测试通过。
 
 ## v0.22 MCP 治理桥、朴素 ReAct 基线与 RAG Benchmark
 

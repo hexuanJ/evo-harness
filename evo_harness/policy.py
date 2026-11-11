@@ -13,6 +13,8 @@ class Policy:
     allow_output_write: bool = True
     allow_general_write: bool = False
     max_total_tokens: int | None = None
+    max_total_cost: float | None = None
+    cost_currency: str = "USD"
     max_context_chars: int = 80_000
     require_approval_for: set[str] = field(default_factory=set)
 

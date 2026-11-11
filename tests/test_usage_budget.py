@@ -167,4 +167,98 @@ def test_graph_runner_aggregates_usage_across_llm_nodes(tmp_path: Path):
     assert result.total_usage["model_request_count"] == 2
     assert result.total_usage["total_tokens"] == 60
     assert result.total_cost["amount"] == 0.08
+    assert result.total_cost["currency"] == "CNY"
     assert result.total_cost["pricing_known"] is True
+
+
+def test_agent_loop_stops_after_cost_budget(tmp_path: Path):
+    class ToolThenFinalModel:
+        model = "fake-usage-model"
+
+        def __init__(self):
+            self.calls = 0
+
+        async def chat(self, messages, tools=None, temperature=0.2):
+            self.calls += 1
+            self.last_usage = {
+                "prompt_tokens": 10,
+                "completion_tokens": 20,
+                "total_tokens": 30,
+            }
+            if self.calls == 1:
+                return {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-1",
+                            "function": {
+                                "name": "fail",
+                                "arguments": "{}",
+                            },
+                        }
+                    ],
+                }
+
+
+
+def test_agent_loop_stops_after_cost_budget(tmp_path: Path):
+    class ToolThenFinalModel:
+        model = "fake-usage-model"
+
+        def __init__(self):
+            self.calls = 0
+
+        async def chat(self, messages, tools=None, temperature=0.2):
+            self.calls += 1
+            self.last_usage = {
+                "prompt_tokens": 10,
+                "completion_tokens": 20,
+                "total_tokens": 30,
+            }
+            if self.calls == 1:
+                return {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-1",
+                            "function": {
+                                "name": "fail",
+                                "arguments": "{}",
+                            },
+                        }
+                    ],
+                }
+            return {"role": "assistant", "content": "done"}
+
+    calculator = CostCalculator(
+        {
+            "fake-usage-model": ModelPrice(
+                input_per_million=1_000,
+                output_per_million=2_000,
+                currency="CNY",
+            )
+        }
+    )
+    policy = default_policy(tmp_path)
+    policy.max_steps = 10
+    policy.max_total_cost = 0.05
+    policy.cost_currency = "CNY"
+    loop = AgentLoop(
+        model=ToolThenFinalModel(),
+        registry=ToolRegistry(),
+        policy=policy,
+        event_store=JsonlEventStore(tmp_path / "runs"),
+        cost_calculator=calculator,
+    )
+    result = asyncio.run(loop.run("task"))
+
+    assert "已达到成本预算上限" in result.final_message
+    assert any(
+        event["type"] == "run.stopped.cost_budget"
+        and event["data"].get("max_total_cost") == 0.05
+        for event in result.events
+    )
+    assert result.total_cost["pricing_known"] is True
+    assert result.total_cost["amount"] >= 0.05

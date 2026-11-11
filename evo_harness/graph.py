@@ -333,6 +333,7 @@ class GraphRunner:
         approval_provider: ApprovalProvider | None = None,
         cost_calculator: CostCalculator | None = None,
         model_router: ModelRouter | None = None,
+        executor_ablations: set[str] | None = None,
     ):
         self.model = model
         self.registry = registry
@@ -343,10 +344,16 @@ class GraphRunner:
         # graph runner starts with raw tool data. Agent-facing guard framing is
         # enabled in AgentLoop; graph-level untrusted provenance is the next
         # increment after adding source-aware template rendering.
+        ablations = set(executor_ablations or [])
         self.tool_executor = tool_executor or ToolExecutor(
             registry,
             approval_provider=approval_provider,
             content_guard=ContentGuard(enabled=False),
+            enable_schema_validation="schema_validation" not in ablations,
+            enable_timeout="timeout" not in ablations,
+            enable_retry="retry" not in ablations,
+            enable_content_guard="content_guard" not in ablations,
+            enable_circuit_breaker="circuit_breaker" not in ablations,
         )
         self.cost_calculator = cost_calculator or CostCalculator()
         self.model_router = model_router
@@ -502,8 +509,20 @@ class GraphRunner:
                 "approval_required": execution.approval_required,
                 "untrusted_wrapped": execution.untrusted_wrapped,
                 "injection_flags": execution.injection_flags,
+                "circuit_state": execution.circuit_state,
+                "ablations": execution.ablations,
             },
         )
+        if execution.circuit_open:
+            await self._emit(
+                run_id,
+                "graph.tool.circuit.open",
+                {
+                    "node": node.name,
+                    "tool": node.tool_name,
+                    "state": execution.circuit_state,
+                },
+            )
 
         if execution.approval_required and execution.approval_decision:
             await self._emit(

@@ -556,17 +556,21 @@ class GraphEvalRunner:
         inputs_override: dict[str, Any] | None = None,
         limit: int | None = None,
         offset: int = 0,
+        repeats: int = 1,
     ) -> list[GraphEvalReport]:
+        if repeats < 1:
+            raise ValueError("repeats must be >= 1")
         cases = list_graph_eval_cases(self.evals_dir, graph_id)
         cases = cases[offset:]
         if limit is not None:
             cases = cases[:limit]
 
         reports: list[GraphEvalReport] = []
-        for case in cases:
-            reports.append(
-                await self.run_case(case, workspace, inputs_override)
-            )
+        for _repeat in range(repeats):
+            for case in cases:
+                reports.append(
+                    await self.run_case(case, workspace, inputs_override)
+                )
         return reports
 
     def _graph_duration(self, result: GraphRunResult) -> float | None:

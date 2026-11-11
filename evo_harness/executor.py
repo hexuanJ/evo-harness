@@ -79,6 +79,47 @@ class ToolExecutionResult:
     approval_decision: ApprovalDecision | None = None
     untrusted_wrapped: bool = False
     injection_flags: list[dict[str, str]] = field(default_factory=list)
+    circuit_open: bool = False
+    circuit_state: str = "closed"
+    ablations: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ToolCircuitBreaker:
+    """Stop repeated calls to one failing tool before a session melts down."""
+
+    failure_threshold: int = 3
+    cooldown_seconds: float = 60.0
+    failures: dict[str, int] = field(default_factory=dict)
+    opened_at: dict[str, float] = field(default_factory=dict)
+
+    def state(self, tool: str, *, now: float | None = None) -> str:
+        now = time.monotonic() if now is None else now
+        opened = self.opened_at.get(tool)
+        if opened is None:
+            return "closed"
+        if self.cooldown_seconds > 0 and now - opened >= self.cooldown_seconds:
+            self.opened_at.pop(tool, None)
+            self.failures[tool] = 0
+            return "half_open"
+        return "open"
+
+    def can_execute(self, tool: str) -> bool:
+        return self.state(tool) != "open"
+
+    def record_success(self, tool: str) -> None:
+        self.failures[tool] = 0
+        self.opened_at.pop(tool, None)
+
+    def record_failure(self, tool: str) -> str:
+        if self.state(tool) == "half_open":
+            self.failures[tool] = self.failure_threshold
+        else:
+            self.failures[tool] = self.failures.get(tool, 0) + 1
+        if self.failures[tool] >= self.failure_threshold:
+            self.opened_at[tool] = time.monotonic()
+            return "open"
+        return "closed"
 
 
 class ToolExecutor:
@@ -90,11 +131,24 @@ class ToolExecutor:
         default_timeout: float = 30.0,
         approval_provider: ApprovalProvider | None = None,
         content_guard: ContentGuard | None = None,
+        circuit_breaker: ToolCircuitBreaker | None = None,
+        *,
+        enable_schema_validation: bool = True,
+        enable_timeout: bool = True,
+        enable_retry: bool = True,
+        enable_content_guard: bool = True,
+        enable_circuit_breaker: bool = True,
     ):
         self.registry = registry
         self.default_timeout = default_timeout
         self.approval_provider = approval_provider
         self.content_guard = content_guard or ContentGuard()
+        self.circuit_breaker = circuit_breaker or ToolCircuitBreaker()
+        self.enable_schema_validation = enable_schema_validation
+        self.enable_timeout = enable_timeout
+        self.enable_retry = enable_retry
+        self.enable_content_guard = enable_content_guard
+        self.enable_circuit_breaker = enable_circuit_breaker
 
     async def execute(
         self,
@@ -103,6 +157,15 @@ class ToolExecutor:
         policy: Policy,
     ) -> ToolExecutionResult:
         started = time.monotonic()
+        ablations: list[str] = []
+        if not self.enable_schema_validation:
+            ablations.append("schema_validation")
+        if not self.enable_timeout:
+            ablations.append("timeout")
+        if not self.enable_retry:
+            ablations.append("retry")
+        if not self.enable_content_guard:
+            ablations.append("content_guard")
         try:
             tool = self.registry.get(name)
         except KeyError as exc:
@@ -111,16 +174,40 @@ class ToolExecutor:
                 duration_seconds=time.monotonic() - started,
                 validation_passed=False,
                 validation_errors=[f"tool {name} is not registered"],
+                circuit_state="disabled" if not self.enable_circuit_breaker else "closed",
+                ablations=ablations,
             )
 
+        circuit_open = False
+        if self.enable_circuit_breaker:
+            circuit_state = self.circuit_breaker.state(name)
+            if circuit_state == "open":
+                return ToolExecutionResult(
+                    result=ToolResult(
+                        False,
+                        None,
+                        f"tool circuit is open after repeated failures: {name}",
+                    ),
+                    duration_seconds=time.monotonic() - started,
+                    circuit_open=True,
+                    circuit_state=circuit_state,
+                    ablations=ablations,
+                )
+        else:
+            circuit_state = "disabled"
+            ablations.append("circuit_breaker")
+
         try:
-            validate_schema(args, tool.parameters)
+            if self.enable_schema_validation:
+                validate_schema(args, tool.parameters)
         except SchemaValidationError as exc:
             return ToolExecutionResult(
                 result=ToolResult(False, None, f"tool arguments rejected: {exc}"),
                 duration_seconds=time.monotonic() - started,
                 validation_passed=False,
                 validation_errors=[str(exc)],
+                circuit_state=circuit_state,
+                ablations=ablations,
             )
 
         approval_required = bool(tool.approval_required) or (
@@ -151,10 +238,14 @@ class ToolExecutor:
                     validation_passed=True,
                     approval_required=True,
                     approval_decision=decision,
+                    circuit_state=circuit_state,
+                    ablations=ablations,
                 )
 
         timeout = float(getattr(tool, "timeout_seconds", self.default_timeout))
         max_attempts = max(1, int(getattr(tool, "max_attempts", 1)))
+        if not self.enable_retry:
+            max_attempts = 1
         retry_on = tuple(getattr(tool, "retry_on", ()) or ())
         retry_on_result_failure = bool(getattr(tool, "retry_on_result_failure", False))
         attempts = 0
@@ -164,10 +255,13 @@ class ToolExecutor:
         while attempts < max_attempts:
             attempts += 1
             try:
-                last_result = await asyncio.wait_for(
-                    tool.handler(args, policy),
-                    timeout=timeout,
-                )
+                if self.enable_timeout:
+                    last_result = await asyncio.wait_for(
+                        tool.handler(args, policy),
+                        timeout=timeout,
+                    )
+                else:
+                    last_result = await tool.handler(args, policy)
                 if last_result.ok or not retry_on_result_failure:
                     break
             except asyncio.TimeoutError:
@@ -193,8 +287,19 @@ class ToolExecutor:
         assert last_result is not None
         if last_result.error:
             last_result.error = redact_error(last_result.error)
-        guarded = self.content_guard.guard(name, last_result)
-        last_result = guarded.result
+        if self.enable_content_guard:
+            guarded = self.content_guard.guard(name, last_result)
+            last_result = guarded.result
+            untrusted_wrapped = guarded.untrusted_wrapped
+            injection_flags = guarded.injection_flags
+        else:
+            untrusted_wrapped = False
+            injection_flags = []
+        if last_result.ok:
+            self.circuit_breaker.record_success(name)
+        else:
+            circuit_state = self.circuit_breaker.record_failure(name)
+            circuit_open = circuit_state == "open"
         return ToolExecutionResult(
             result=last_result,
             attempts=attempts,
@@ -203,6 +308,9 @@ class ToolExecutor:
             timed_out=timed_out,
             approval_required=approval_required,
             approval_decision=decision,
-            untrusted_wrapped=guarded.untrusted_wrapped,
-            injection_flags=guarded.injection_flags,
+            untrusted_wrapped=untrusted_wrapped,
+            injection_flags=injection_flags,
+            circuit_open=circuit_open,
+            circuit_state=circuit_state,
+            ablations=list(dict.fromkeys(ablations)),
         )

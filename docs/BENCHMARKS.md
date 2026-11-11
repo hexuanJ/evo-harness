@@ -185,6 +185,48 @@ evo-harness benchmark hotpotqa \
   --max-steps 6
 ```
 
+## Repeated-run reliability
+
+单次准确率只回答“能不能做”。生产系统还要回答“是否稳定可复现”。Graph eval
+现在支持：
+
+```bash
+evo-harness graph eval run \
+  --graph edu.explain-concept.graph \
+  --repeats 5
+
+evo-harness graph eval stability \
+  --reports-dir .evo/edu_benchmark/stability_v0.22 \
+  --k 5 \
+  --save
+```
+
+指标：
+
+| Metric | Meaning |
+|---|---|
+| pass@k | At least one of k runs passes; capability upper bound |
+| pass^k | All k runs pass; production reliability |
+| consistency rate | Majority outcome rate per case |
+| unstable cases | Cases with mixed pass/fail results |
+| duration/token stdev | Runtime and cost variance |
+
+当前教育 2-case×5 smoke：pass@5 `1.0000`，pass^5 `1.0000`，consistency
+`1.0000`；mean duration `13.4742s`，stdev `1.3423`；mean tokens `3284.5`，
+stdev `205.77`。这只是可靠性 runner smoke；完整结论需要 12 case×5。
+
+## RAG hard retrieval benchmark
+
+24 docs / 25 queries 结果：
+
+| Retriever | recall@3 | exact top-1 | MRR |
+|---|---:|---:|---:|
+| query-expanded BM25 | 1.0000 | 0.9200 | 0.9533 |
+| pure BM25 | 1.0000 | 1.0000 | 1.0000 |
+
+最重要的发现是 negative result：noise query 上，query expansion 的 exact
+top-1 是 `0.6`，pure BM25 是 `1.0`。这证明 query expansion 不应无条件全局启用。
+
 ### v0.22 all-hard 10-case smoke
 
 | Mode | EM | F1 | Context Read | Evidence Selected | Format Valid | Tool Errors |

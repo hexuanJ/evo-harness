@@ -94,6 +94,7 @@ EvoHarness 方案：
 5. Graph 失败进入 failure taxonomy；
 6. `graph doctor` 可以定位失败类别；
 7. checkpoint / resume 不从零重跑。
+8. 同一工具连续失败会触发 circuit breaker，冷却后进入 half-open。
 
 失败分类包括：
 
@@ -108,6 +109,7 @@ model_error
 max_steps
 graph_loop
 input_error
+tool_circuit_open
 ```
 
 对应模块：
@@ -124,10 +126,12 @@ evo_harness/graph_diagnostics.py
 tests/test_executor.py
 tests/test_graph.py
 tests/test_graph_diagnostics.py
+tests/test_circuit_breaker.py
 真实 resume drill：缺材料失败 -> doctor 归因 -> 补材料 -> resume completed
 ```
 
-改善点：错误不是静默传播，而是被隔离、观测、分类，并支持断点恢复。
+改善点：错误不是静默传播，而是被隔离、观测、分类，并支持断点恢复；连续失败
+还会被熔断，避免拖垮整个 session。
 
 ---
 
@@ -328,6 +332,7 @@ EvoHarness 方案：
 8. required-term fallback；
 9. evidence quality gate；
 10. `rag eval` 输出 recall@k、MRR、citation metadata validity。
+11. 24-doc / 25-query hard suite and per-query-type slices。
 
 当前教育语料 5 例 top-3：
 
@@ -352,6 +357,7 @@ evo_harness/rag_eval.py
 tests/test_rag.py
 tests/test_rag_eval.py
 evals/rag/education_retrieval_cases.jsonl
+evals/rag/education_retrieval_hard_cases.jsonl
 ```
 
 改善点：检索不再是黑盒，而是有召回诊断和 benchmark 的模块。
@@ -648,11 +654,12 @@ EvoHarness 方案：
 7. RAG retrieval benchmark；
 8. benchmark report JSON / Markdown；
 9. benchmark comparison CLI。
+10. repeated-run stability：pass@k / pass^k / consistency / variance。
 
 当前证据：
 
 ```text
-128 tests passed
+134 tests passed
 EduHarness-Bench：12/12 cases，188/188 hard checks
 education episodes：3/3 episodes，6/6 turns
 HotpotQA 30 例：agent EM/F1 0.6333/0.7865 vs direct 0.5333/0.5989
@@ -670,7 +677,12 @@ evo_harness/education_simulator.py
 evo_harness/benchmarks.py
 ```
 
-改善点：每次架构或 prompt 改动都能回答“旧能力是否退化”。
+改善点：每次架构或 prompt 改动都能回答“旧能力是否退化”。稳定性指标必须区分：
+
+```text
+pass@k：k 次里至少一次成功，代表能力上限；
+pass^k：k 次全部成功，代表生产可靠性。
+```
 
 ---
 
@@ -873,6 +885,8 @@ EvoHarness 方案：
 6. model role routing；
 7. routing A/B；
 8. concise prompt 优化实验。
+9. tool circuit breaker；
+10. session-level `max_total_cost` / `cost_currency`。
 
 真实结果：
 

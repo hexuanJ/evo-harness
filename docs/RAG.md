@@ -80,7 +80,9 @@ evo-harness rag eval \
   --top-k 3
 ```
 
-Current five-case education corpus result:
+There are two suites.
+
+### Five-case contract suite
 
 ```text
 chunk recall@3 = 1.0000
@@ -92,3 +94,24 @@ citation metadata validity = 1.0000
 
 The current corpus is small and curated; this is a retrieval-contract regression,
 not a claim about large-corpus retrieval quality.
+
+### 24-document hard suite
+
+`evals/rag/education_retrieval_hard_cases.jsonl` contains 25 queries across
+synonym, abbreviation, multi-hop, cross-document, noise and terminology types.
+The corpus has 24 Markdown documents.
+
+| Retriever | recall@3 | exact top-1 | MRR | citation metadata validity |
+|---|---:|---:|---:|---:|
+| query-expanded BM25 | 1.0000 | 0.9200 | 0.9533 | 1.0000 |
+| pure BM25 | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+
+Per-type result shows the useful negative finding:
+
+| Query type | Expanded exact top-1 | Pure BM25 exact top-1 |
+|---|---:|---:|
+| noise | 0.6000 | 1.0000 |
+
+Query expansion preserves recall@3 but hurts precision on short noise-heavy
+queries in this corpus. Therefore it should not be auto-promoted as a global
+replacement; route it by query type or test hybrid retrieval against this suite.
