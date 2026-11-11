@@ -195,3 +195,19 @@ def test_approval_writes_hash_guarded_active_policy(tmp_path: Path):
             reason="bad hash",
             confirm=True,
         )
+
+
+def test_rsi_cannot_hack_evidence_gate_to_zero():
+    current = EducationPolicy(
+        min_evidence_score=1000.0,
+        retrieval_top_k=4,
+        min_evidence_count=2,
+    )
+    candidate = derive_education_policy_candidate(
+        [make_score("s1", ["weak_evidence"])],
+        current_policy=current,
+    )
+    assert candidate is not None
+    assert candidate.candidate_policy["min_evidence_score"] == 1.0
+    assert candidate.candidate_policy["min_evidence_count"] >= 2
+    assert candidate.candidate_policy["retrieval_top_k"] >= current.retrieval_top_k

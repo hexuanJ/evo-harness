@@ -855,3 +855,29 @@ python3 scripts/check_env.py
   metadata in education plans.
 
 - Current regression: 159 tests passed.
+
+## v0.27 RSI Promotion Decision Fix and Real Routing Promotion
+
+### Two-dimensional promotion decision
+
+- Replaced the old `best_pass_rate == 1.0` only rule.
+- Added explicit baseline-to-candidate case comparison.
+- Added quality-up, quality-down and efficiency-up dimensions.
+- A partial improvement such as 10/12 -> 11/12 is now promotable when no
+  baseline-passing case regresses.
+- A swap such as 10/12 -> 9/12 plus 1 new pass plus 2 regressions is still
+  rejected.
+- Efficiency-only promotions remain valid only for equal quality and a single
+  transparent basis: fewer tokens or known lower cost.
+
+### Real human-reviewed promotion
+
+- Promoted `concise-temp0` for `edu.explain-concept.graph`.
+- Experiment: 3/3 -> 3/3 cases passed.
+- Tokens: 8,740 -> 8,507.
+- Average duration: 12.1235s -> 11.6623s.
+- Promotion ID: 4f2261a0077b4f8483fa6d9723d00020.
+- Active pointer records raw and canonical config hashes and validates both on
+  every use.
+
+- Current regression: 162 tests passed.

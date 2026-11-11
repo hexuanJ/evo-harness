@@ -1,4 +1,4 @@
-# EvoHarness v0.26
+# EvoHarness v0.27
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -239,6 +239,33 @@ evo-harness education-rsi approve <candidate_id> \
 ```
 
 candidate 只允许小范围调整教学阈值，例如 retrieval top-k、最低证据数、低掌握度阈值和最大提示深度。系统会在同一批教育 episode 下重放 baseline / candidate，任何 episode pass rate、route accuracy、evidence sufficiency、retrieval recall 等指标回退都会拒绝。通过重放的候选也仍需人工审批，再写入带哈希校验的 active policy pointer。
+
+## v0.27 RSI 晋升决策修复与真实路由晋升
+
+修复 RSI / routing promotion 的关键决策死结：旧逻辑只在
+`best_pass_rate == 1.0` 时允许 candidate，导致 `10/12 -> 11/12` 这种纯质量提升
+被错误标记为 `do_not_promote_quality_regressions_present`。v0.27 改成二维决策：
+
+```text
+quality_up   = candidate 新通过了 baseline 失败的 case
+quality_down = candidate 弄失败了 baseline 通过的 case
+efficiency_up = equal quality + fewer tokens / lower known cost
+```
+
+规则：
+
+```text
+quality_down                    -> 拒绝
+quality_up                      -> candidate_for_human_review
+equal quality + efficiency up   -> candidate_for_human_review
+无质量变化且无效率提升           -> tie_no_promotion
+```
+
+并用真实历史实验执行了一次人工审批晋升：`concise-temp0` 在 3/3 质量持平下，
+tokens `8,740 -> 8,507`，平均 duration `12.1235s -> 11.6623s`。Promotion ID
+`4f2261a0077b4f8483fa6d9723d00020`，active config 双哈希校验生效。
+
+当前 162 项测试通过。
 
 ## v0.26 可靠性深水区：副作用幂等、重复熔断、失败注入与记忆治理
 

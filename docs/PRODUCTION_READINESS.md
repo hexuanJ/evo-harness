@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.26 result: **159 passed**.
+v0.27 result: **162 passed**.
 
 Additional real-model regression after the changes:
 
@@ -107,6 +107,8 @@ Additional real-model regression after the changes:
 | Idempotent execution | stable idempotency keys, effect store replay, external timeout becomes in_doubt |
 | Loop reliability | same tool + normalized args warns then stops; volatile args excluded from signatures |
 | Memory governance | term provenance/trust/status, conflict supersession, mastery last-confirmed time and 30-day decay |
+| RSI promotion decision | two-dimensional matrix; partial quality improvement accepted only without case-level regression |
+| Real routing promotion | concise-temp0 promoted after human review; quality 3/3 equal; tokens 8,740 -> 8,507; duration 12.1235 -> 11.6623s |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly

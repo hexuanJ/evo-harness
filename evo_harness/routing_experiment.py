@@ -170,8 +170,10 @@ def compare_case_reports(
 def choose_experiment_winner(
     summaries: dict[str, GraphEvalSummary],
     comparisons: list[PairedCaseComparison],
+    *,
+    baseline_name: str | None = None,
 ) -> tuple[str | None, str, str]:
-    """Return variant, basis and a conservative promotion decision."""
+    """Return variant, basis and a conservative two-dimensional decision."""
 
     if not summaries:
         return None, "no_reports", "do_not_promote"
@@ -202,8 +204,6 @@ def choose_experiment_winner(
                 name for name in finalists
                 if summaries[name].total_cost.get("pricing_known") is True
             ]
-            # Rank cost only when every finalist has a price in the same
-            # currency; otherwise tokens are the transparent efficiency metric.
             if (
                 len(known_cost_names) == len(finalists)
                 and len({
@@ -242,13 +242,54 @@ def choose_experiment_winner(
                 winner = sorted(finalists)[0]
                 basis = "tie"
 
-    if basis == "tie" and best_pass_rate < 1.0:
+    baseline = baseline_name or next(iter(summaries))
+    if baseline not in summaries:
         return winner, basis, "do_not_promote"
-    if basis == "tie":
-        return winner, basis, "tie_no_promotion"
-    if best_pass_rate == 1.0:
+
+    baseline_cases = {
+        comparison.case_id
+        for comparison in comparisons
+        if comparison.variants.get(baseline, {}).get("passed") is True
+    }
+    candidate_cases_by_name = {
+        name: {
+            comparison.case_id
+            for comparison in comparisons
+            if comparison.variants.get(name, {}).get("passed") is True
+        }
+        for name in summaries
+        if name != baseline
+    }
+    quality_up = sorted(
+        set.union(*candidate_cases_by_name.values()) - baseline_cases
+        if candidate_cases_by_name else set()
+    )
+    candidates_with_regression = [
+        name
+        for name, candidate_cases in candidate_cases_by_name.items()
+        if baseline_cases - candidate_cases
+    ]
+
+    efficiency_up = basis in {
+        "equal_quality_fewer_total_tokens",
+        "equal_quality_lower_estimated_cost",
+    }
+    candidate = winner if winner != baseline else None
+
+    if not candidate_cases_by_name or (not quality_up and not efficiency_up):
+        decision = "tie_no_promotion"
+    elif candidates_with_regression:
+        decision = "do_not_promote_quality_regressions_present"
+    elif quality_up or (efficiency_up and candidate is not None):
+        decision = "candidate_for_promotion_after_human_review"
+    else:
+        decision = "tie_no_promotion"
+
+    if candidates_with_regression:
+        return winner, basis, "do_not_promote_quality_regressions_present"
+    if quality_up or (efficiency_up and candidate is not None):
         return winner, basis, "candidate_for_promotion_after_human_review"
-    return winner, basis, "do_not_promote_quality_regressions_present"
+    return winner, basis, decision
 
 
 def clone_eval_workspace(source: Path, target: Path) -> Path:
@@ -363,7 +404,11 @@ class RoutingExperiment:
             compare_case_reports(case_id, variant_reports)
             for case_id, variant_reports in sorted(reports_by_case.items())
         ]
-        winner, basis, decision = choose_experiment_winner(summaries, comparisons)
+        winner, basis, decision = choose_experiment_winner(
+            summaries,
+            comparisons,
+            baseline_name=self.variants[0].name,
+        )
 
         return RoutingExperimentReport(
             experiment_id=experiment_id,

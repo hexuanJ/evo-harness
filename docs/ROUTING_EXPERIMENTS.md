@@ -73,3 +73,46 @@ step should repeat the experiment after changing any prompt or routing config.
 7. Added a promotion store so `candidate_for_promotion_after_human_review`
    requires named approval, config hashes and rollback metadata before becoming
    active.
+
+## v0.27 decision-matrix fix
+
+The previous promotion gate only allowed
+`candidate_for_promotion_after_human_review` when `best_pass_rate == 1.0`.
+That created a logical dead end:
+
+| Scenario | Old result | Correct result |
+|---|---|---|
+| 12/12 -> 12/12, tokens lower | tie_no_promotion | tie_no_promotion |
+| 12/12 -> 12/12, exactly equal | tie_no_promotion | tie_no_promotion |
+| 10/12 -> 11/12 | do_not_promote_quality_regressions_present | candidate for human review |
+| 10/12 -> 10/12, no efficiency gain | do_not_promote | do_not_promote |
+| 10/12 -> 9/12 | reject | reject |
+
+v0.27 uses a two-dimensional decision:
+
+1. **Quality up**: candidate passes one or more baseline-failing cases.
+2. **Quality down**: candidate fails one or more baseline-passing cases.
+3. **Efficiency up**: equal quality with fewer tokens or known lower cost.
+
+A partial improvement is promotable only when no case-level regression occurs.
+Any baseline-passing case that becomes failing is rejected even if total pass
+count rises.
+
+## Real human-reviewed promotion
+
+Experiment `52045f3e07be460f8564f05b12d8a34b` promoted `concise-temp0` for
+`edu.explain-concept.graph`:
+
+```text
+cases:                 3 / 3 -> 3 / 3
+total tokens:          8,740 -> 8,507
+average duration:      12.1235s -> 11.6623s
+decision basis:        equal_quality_fewer_total_tokens
+promotion id:          4f2261a0077b4f8483fa6d9723d00020
+raw config sha256:     d85c7baf763b3b28b4e547ed1bbcc4cc1c37b202d11aeb4d80fd306ba5aad551
+canonical sha256:      a0190d1c488b12170a333ba8f158230c457ec886dd400d254ad30354ca8cf8f1
+approver:              operator
+```
+
+This is an efficiency promotion, not a quality improvement claim. The active
+pointer now checks both raw and canonical config hashes on every use.

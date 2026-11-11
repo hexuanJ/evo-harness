@@ -102,15 +102,91 @@ def test_choose_winner_does_not_promote_quality_regression():
     assert decision == "candidate_for_promotion_after_human_review"
 
 
+def test_choose_winner_accepts_partial_quality_improvement_without_regression():
+    baseline_reports = [
+        make_report("b1", "case-1", passed=True),
+        make_report("b2", "case-2", passed=True),
+        make_report("b3", "case-3", passed=False),
+    ]
+    candidate_reports = [
+        make_report("c1", "case-1", passed=True),
+        make_report("c2", "case-2", passed=True),
+        make_report("c3", "case-3", passed=True),
+    ]
+    summaries = {
+        "baseline": summarize_graph_eval_reports(
+            [item.to_dict() for item in baseline_reports]
+        ),
+        "candidate": summarize_graph_eval_reports(
+            [item.to_dict() for item in candidate_reports]
+        ),
+    }
+    comparisons = [
+        compare_case_reports(
+            f"case-{index}",
+            {
+                "baseline": baseline_reports[index - 1],
+                "candidate": candidate_reports[index - 1],
+            },
+        )
+        for index in range(1, 4)
+    ]
+    winner, basis, decision = choose_experiment_winner(
+        summaries,
+        comparisons,
+        baseline_name="baseline",
+    )
+    assert winner == "candidate"
+    assert basis == "higher_case_pass_rate"
+    assert decision == "candidate_for_promotion_after_human_review"
+
+
+def test_choose_winner_rejects_partial_improvement_with_new_regression():
+    outcomes = {
+        "baseline": [True, True, False],
+        "candidate": [True, False, True],
+    }
+    reports = {
+        name: [
+            make_report(
+                f"{name}-{index}", f"case-{index}", passed=passed
+            )
+            for index, passed in enumerate(outcomes[name], 1)
+        ]
+        for name in outcomes
+    }
+    summaries = {
+        name: summarize_graph_eval_reports(
+            [item.to_dict() for item in items]
+        )
+        for name, items in reports.items()
+    }
+    comparisons = [
+        compare_case_reports(
+            f"case-{index}",
+            {name: reports[name][index - 1] for name in outcomes},
+        )
+        for index in range(1, 4)
+    ]
+    winner, basis, decision = choose_experiment_winner(
+        summaries,
+        comparisons,
+        baseline_name="baseline",
+    )
+    assert winner == "baseline"
+    assert basis == "tie"
+    assert decision == "do_not_promote_quality_regressions_present"
+
+
 def test_choose_winner_uses_known_cost_before_tokens():
     summaries = {
         name: summarize_graph_eval_reports(
             [make_report(f"{name}-1", "case-1", total_tokens=tokens).to_dict()]
         )
-        for name, tokens in (("cheap", 500), ("token-saver", 100))
+        for name, tokens in (("baseline", 500), ("token-saver", 100))
     }
     # Make the nominally more expensive-token arm cheaper after pricing.
-    summaries["cheap"].total_cost = {
+    summaries["baseline"].total_cost = {
         "amount": 0.01,
         "currency": "CNY",
         "pricing_known": True,
@@ -122,9 +198,9 @@ def test_choose_winner_uses_known_cost_before_tokens():
     }
     winner, basis, decision = choose_experiment_winner(summaries, [])
 
-    assert winner == "cheap"
+    assert winner == "baseline"
     assert basis == "equal_quality_lower_estimated_cost"
-    assert decision == "candidate_for_promotion_after_human_review"
+    assert decision == "tie_no_promotion"
 
 
 def test_clone_eval_workspace_excludes_stale_outputs(tmp_path: Path):
