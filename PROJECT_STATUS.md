@@ -743,3 +743,32 @@ python3 scripts/check_env.py
 - Documented circuit and ablation fields.
 
 - Current regression: 134 tests passed.
+
+## v0.24 Pedagogy Plane and Compaction Fidelity
+
+### Education-specific components
+
+- Added explainable per-concept Bayesian Knowledge Tracing.
+- Added four BKT parameters: initial knowledge, learn rate, guess rate and slip
+  rate.
+- Added `SkillMastery.update` with likelihood, posterior, post-learning value
+  and delta.
+- Added five-level Hint Ladder: nudge, locate concept, first step, partial
+  steps and bottom out.
+- Reduced delivered hint depth by one when an unresolved misconception exists.
+- Exposed `bottom_out` as a negative health signal.
+- Added exact-concept prerequisite gating with default mastery gate 0.90.
+- Routed unmet prerequisites to strict prerequisite remediation.
+- Added `EducationPlan.pedagogy` to expose BKT, hint and prerequisite decisions.
+
+### General context fidelity
+
+- Added critical-entity extraction for paths, numbers, percentages and quoted
+  strings.
+- Added `critical_info_retention_rate` and `lost_entities`.
+- Added `context.compaction.fidelity` event.
+- Fixed a real compaction bug where truncation suffixes could enlarge messages.
+- Preserved the newest two tool observations as the working scratchpad when the
+  post-compaction tail remains over budget.
+
+- Current regression: 139 tests passed.

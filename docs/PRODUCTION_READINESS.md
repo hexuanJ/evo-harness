@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.23 result: **134 passed**.
+v0.24 result: **139 passed**.
 
 Additional real-model regression after the changes:
 
@@ -97,6 +97,8 @@ Additional real-model regression after the changes:
 | Expanded RAG benchmark | 24 docs / 25 hard queries; expanded BM25 recall@3 1.0, exact top-1 0.92, MRR 0.9533; pure BM25 exact top-1 1.0, MRR 1.0 |
 | Circuit breaker | opens after repeated tool failures, emits trace events, enters half-open after cooldown |
 | Cost circuit | policy supports max_total_cost/cost_currency with pricing-known enforcement |
+| Pedagogy primitives | BKT posterior updates, 5-level hint ladder with bottom-out signal, exact prerequisite mastery gate |
+| Compaction fidelity | critical-entity retention rate, lost-entity list, `context.compaction.fidelity` event |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly

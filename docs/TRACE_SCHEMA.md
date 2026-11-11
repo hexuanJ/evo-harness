@@ -154,6 +154,7 @@ MCP tools are not special-cased in trace: they appear as normal
 | `graph.completed` | executed nodes, final output, duration, usage/cost, node models |
 | `graph.failed` | active node, executed nodes, error, `failure_type` |
 | `context.compacted` | before/after messages and chars, strategy |
+| `context.compaction.fidelity` | critical entity count, retained count, retention rate, lost entities |
 
 Graph full state is not serialized in every event. The checkpoint JSON is the
 durable state snapshot; trace links to it through completed node events.

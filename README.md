@@ -1,4 +1,4 @@
-# EvoHarness v0.23
+# EvoHarness v0.24
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -239,6 +239,23 @@ evo-harness education-rsi approve <candidate_id> \
 ```
 
 candidate 只允许小范围调整教学阈值，例如 retrieval top-k、最低证据数、低掌握度阈值和最大提示深度。系统会在同一批教育 episode 下重放 baseline / candidate，任何 episode pass rate、route accuracy、evidence sufficiency、retrieval recall 等指标回退都会拒绝。通过重放的候选也仍需人工审批，再写入带哈希校验的 active policy pointer。
+
+## v0.24 教育教学法构件与上下文压缩保真
+
+教育领域不再只依赖自研阈值：
+
+1. 新增 per-concept **BKT 知识追踪**，带 L0 / learn / guess / slip 四参数，每次
+   更新返回 likelihood、posterior、after-learn 和 delta，可解释掌握度为什么变化。
+2. 新增五级 **Hint Ladder**：nudge -> locate concept -> first step -> partial
+   steps -> bottom out。存在误解时自动降一级；`bottom_out` 是负面健康指标。
+3. 新增 **Prerequisite Gate**，默认 mastery gate 0.90。先修不达标时，
+   explanation/practice/mastery-check 会被改路由为 strict prerequisite remediation。
+4. 新增 **Compaction Fidelity**：量化 `critical_info_retention_rate` 和
+   `lost_entities`，AgentLoop 新增 `context.compaction.fidelity` 事件。
+5. 修复通用压缩真实缺陷：截断 suffix 可能让消息变长。现在预留 suffix 空间；
+   tail 仍超限时先压缩较旧 tool observations，保留最新两个作为工作 scratchpad。
+
+当前 139 项测试通过。
 
 ## v0.23 稳定性、熔断、消融钩子与 Trace Schema
 

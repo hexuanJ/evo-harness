@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.23
+# EvoHarness Architecture v0.24
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -49,6 +49,10 @@ EvoHarness is a small, auditable agent runtime.
 23. Reliability Plane: repeated graph-eval execution, pass@k / pass^k, per-case
     consistency, token/duration variance, executor circuit breaking and single-
     variable ablation metadata.
+24. Pedagogy Plane: BKT knowledge tracing, five-level hint elicitation,
+    misconception-aware depth reduction and prerequisite mastery gating.
+25. Context Fidelity Plane: deterministic critical-entity retention checks for
+    compaction, with lost entities exposed in trace events.
 
 ## Current loop
 

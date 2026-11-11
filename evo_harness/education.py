@@ -15,6 +15,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
+from .pedagogy import BayesianKnowledgeTracing, HintLadder, PrerequisiteGate
+
 
 def utc_now() -> float:
     return time.time()
@@ -60,6 +62,7 @@ class LearnerProfile:
     known_terms: list[str] = field(default_factory=list)
     misconceptions: dict[str, str] = field(default_factory=dict)
     mastery: dict[str, float] = field(default_factory=dict)
+    skill_mastery: dict[str, dict[str, Any]] = field(default_factory=dict)
     accommodations: list[str] = field(default_factory=list)
     recent_concepts: list[str] = field(default_factory=list)
     turn_count: int = 0
@@ -84,6 +87,10 @@ class LearnerProfile:
             mastery={
                 str(key): max(0.0, min(1.0, float(item)))
                 for key, item in value.get("mastery", {}).items()
+            },
+            skill_mastery={
+                str(key): dict(value)
+                for key, value in value.get("skill_mastery", {}).items()
             },
             accommodations=[str(item) for item in value.get("accommodations", [])],
             recent_concepts=[str(item) for item in value.get("recent_concepts", [])],
@@ -166,6 +173,9 @@ class EducationPolicy:
     max_unresolved_misconceptions: int = 2
     frustration_escalation: int = 2
     retrieval_top_k: int = 4
+    mastery_gate: float = 0.90
+    hint_bottom_out_depth: int = 4
+    prerequisite_graph: dict[str, list[str]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -378,6 +388,7 @@ class EducationPlan:
     graph_inputs: dict[str, Any]
     teacher_escalation: bool
     policy: dict[str, Any]
+    pedagogy: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -392,10 +403,20 @@ class EducationSessionOrchestrator:
         memory: LearnerMemoryStore,
         policy: EducationPolicy | None = None,
         router: EducationIntentRouter | None = None,
+        prerequisite_gate: PrerequisiteGate | None = None,
     ):
         self.memory = memory
         self.policy = policy or EducationPolicy()
         self.router = router or EducationIntentRouter()
+        self.prerequisite_gate = prerequisite_gate or PrerequisiteGate(
+            {
+                key: tuple(values)
+                for key, values in self.policy.prerequisite_graph.items()
+            }
+            if self.policy.prerequisite_graph
+            else None
+        )
+        self.bkt = BayesianKnowledgeTracing()
 
     def _misconception_count(
         self,
@@ -555,6 +576,17 @@ class EducationSessionOrchestrator:
             known_concepts=profile.recent_concepts + list(profile.mastery),
         )
         concept = classified["concept"]
+        skill = self.bkt.skill(
+            concept,
+            prior=profile.mastery.get(concept, 0.0),
+        )
+        pedagogy: dict[str, Any] = {
+            "knowledge_tracing": {
+                "model": "BKT",
+                "probability_known": round(skill.probability_known, 6),
+                "observations": skill.observations,
+            },
+        }
         evidence = evidence or EvidencePack()
         quality = evidence.quality(self.policy)
         unresolved = self._misconception_count(profile, concept)
@@ -567,8 +599,32 @@ class EducationSessionOrchestrator:
             unresolved_misconceptions=unresolved,
             hint_depth=turn.hint_depth,
         )
+        missing_prerequisites = []
+        if classified["intent"] in {"request_explanation", "request_practice", "report_understanding"}:
+            missing_prerequisites = self.prerequisite_gate.missing(
+                concept,
+                profile.mastery,
+                gate=self.policy.mastery_gate,
+            )
+            if missing_prerequisites:
+                routed = {
+                    **routed,
+                    "route": "prerequisite_gate",
+                    "strategy": "master_prerequisites",
+                    "graph_id": None,
+                    "retrieval_required": False,
+                }
+                pedagogy["prerequisite_gate"] = {
+                    "gate": self.policy.mastery_gate,
+                    "missing": missing_prerequisites,
+                    "policy": "strict_unlock",
+                }
 
         memory_events, interventions = self._memory_updates(profile, turn, classified)
+        if missing_prerequisites:
+            interventions.extend(
+                f"remediate_prerequisite:{item}" for item in missing_prerequisites
+            )
         if routed["retrieval_required"] and not quality["sufficient"]:
             interventions.insert(0, "retrieve_more_evidence")
         if quality["count"] == 0 and routed["retrieval_required"]:
@@ -582,6 +638,23 @@ class EducationSessionOrchestrator:
             classified["intent"] == "safety_concern"
             or misconception_count >= self.policy.max_unresolved_misconceptions
         )
+
+        if classified["intent"] == "request_hint":
+            hint = HintLadder.plan(
+                hint_depth=turn.hint_depth,
+                unresolved_misconceptions=unresolved,
+            )
+            hint["bottom_out_depth"] = self.policy.hint_bottom_out_depth
+            pedagogy["hint_ladder"] = hint
+            routed = {
+                **routed,
+                "strategy": f"hint_ladder_{hint['action']}",
+                "graph_id": None,
+            }
+            if hint["bottom_out"]:
+                interventions.append("bottom_out_explanation")
+            else:
+                interventions.append("preserve_productive_struggle")
 
         graph_inputs: dict[str, Any] = {}
         if routed["graph_id"] == "edu.rag-explain.graph":
@@ -615,6 +688,38 @@ class EducationSessionOrchestrator:
             )
 
         profile.turn_count += 1
+        mastery_event = None
+        if classified["intent"] == "submit_answer":
+            correct = "正确" in turn.text and "错误" not in turn.text
+            mastery_event = skill.update(correct=correct)
+            profile.skill_mastery[concept] = {
+                "probability_known": round(skill.probability_known, 6),
+                "parameters": {
+                    "initial_knowledge": skill.parameters.initial_knowledge,
+                    "learn_rate": skill.parameters.learn_rate,
+                    "guess_rate": skill.parameters.guess_rate,
+                    "slip_rate": skill.parameters.slip_rate,
+                },
+                "observations": skill.observations,
+                "correct_observations": skill.correct_observations,
+                "last_update": mastery_event,
+            }
+            pedagogy["knowledge_tracing"]["last_update"] = mastery_event
+        elif classified["intent"] == "report_confusion":
+            mastery_event = skill.update(correct=False)
+            profile.skill_mastery[concept] = {
+                "probability_known": round(skill.probability_known, 6),
+                "parameters": {
+                    "initial_knowledge": skill.parameters.initial_knowledge,
+                    "learn_rate": skill.parameters.learn_rate,
+                    "guess_rate": skill.parameters.guess_rate,
+                    "slip_rate": skill.parameters.slip_rate,
+                },
+                "observations": skill.observations,
+                "correct_observations": skill.correct_observations,
+                "last_update": mastery_event,
+            }
+            pedagogy["knowledge_tracing"]["last_update"] = mastery_event
         self.memory.save(profile, memory_events)
         return EducationPlan(
             turn_id=turn.turn_id,
@@ -630,4 +735,5 @@ class EducationSessionOrchestrator:
             graph_inputs=graph_inputs,
             teacher_escalation=teacher_escalation,
             policy=self.policy.to_dict(),
+            pedagogy=pedagogy,
         )

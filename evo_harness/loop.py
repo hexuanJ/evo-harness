@@ -8,6 +8,7 @@ from typing import Any
 from .approvals import ApprovalDecision
 from .costs import CostCalculator
 from .context import ContextManager
+from .context_fidelity import evaluate_compaction
 from .events import Event, JsonlEventStore
 from .executor import ToolExecutor, redact_value
 from .model import OpenAICompatibleModel
@@ -194,6 +195,10 @@ class AgentLoop:
 
             compaction = self.context_manager.compact(messages)
             if compaction.compacted:
+                fidelity = evaluate_compaction(
+                    before=messages,
+                    after=compaction.messages,
+                )
                 messages = compaction.messages
                 await self._emit(
                     run_id,
@@ -205,7 +210,18 @@ class AgentLoop:
                         "before_chars": compaction.before_chars,
                         "after_chars": compaction.after_chars,
                         "strategy": compaction.strategy,
+                        "critical_entity_count": fidelity.critical_entity_count,
+                        "retained_entity_count": fidelity.retained_entity_count,
+                        "critical_info_retention_rate": (
+                            fidelity.critical_info_retention_rate
+                        ),
+                        "lost_entities": fidelity.lost_entities[:20],
                     },
+                )
+                await self._emit(
+                    run_id,
+                    "context.compaction.fidelity",
+                    fidelity.to_dict(),
                 )
 
             req_event = await self._emit(

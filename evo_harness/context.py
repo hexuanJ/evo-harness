@@ -79,31 +79,49 @@ class ContextManager:
                 limit = self._observation_limit(message, self.observation_char_limit)
                 if len(content) > limit:
                     suffix = "...[truncated by EvoHarness ContextManager]"
-                    clone["content"] = content[:limit] + suffix
+                    keep = max(0, limit - len(suffix))
+                    clone["content"] = content[:keep] + suffix
             # Very old assistant prose is also bounded, but tool_calls are never
             # modified because they are required for message pairing.
             if is_old and role == "assistant" and isinstance(content, str):
                 if len(content) > self.observation_char_limit * 2:
-                    clone["content"] = (
-                        content[: self.observation_char_limit * 2]
-                        + "...[truncated by EvoHarness ContextManager]"
+                    suffix = "...[truncated by EvoHarness ContextManager]"
+                    keep = max(
+                        0,
+                        self.observation_char_limit * 2 - len(suffix),
                     )
+                    clone["content"] = content[:keep] + suffix
             compacted.append(clone)
 
         after_chars = message_chars(compacted)
         # If oversized observations remain in the preserved tail, shrink them
         # too.  This is rare but prevents repeated 100% over-budget requests.
         if after_chars > self.max_chars:
+            tool_indices = [
+                index
+                for index, message in enumerate(compacted)
+                if message.get("role") == "tool"
+            ]
+            # The newest two tool observations are the working scratchpad.
+            # Older tail observations are compacted before the latest state.
+            oversized = tool_indices[:-2]
             for index, message in enumerate(compacted):
-                if message.get("role") != "tool":
+                if index not in oversized:
                     continue
                 content = message.get("content")
                 if isinstance(content, str) and len(content) > self.observation_char_limit:
+                    suffix = "...[truncated by EvoHarness ContextManager]"
+                    keep = max(
+                        0,
+                        self.observation_char_limit - len(suffix),
+                    )
                     compacted[index] = {
                         **message,
-                        "content": content[: self.observation_char_limit]
-                        + "...[truncated by EvoHarness ContextManager]",
+                        "content": content[:keep] + suffix,
                     }
+                    after_chars = message_chars(compacted)
+                    if after_chars <= self.max_chars:
+                        break
             after_chars = message_chars(compacted)
 
         return CompactionResult(
