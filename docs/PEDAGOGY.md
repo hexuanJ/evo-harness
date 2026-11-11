@@ -58,3 +58,10 @@ hint-ladder level / bottom-out decision, and missing prerequisites.
   MathTutorBench-style task labels.
 - `RetentionScheduler` schedules delayed post-tests and computes retention and
   transfer rates.
+
+## Memory governance
+
+v0.26 adds source/trust records for learner-stated terms, 30-day mastery decay,
+and explicit conflict events.  A student statement can create a medium-trust
+term, but a misconception is never promoted to known.  Model-inferred facts must
+stay low-trust until material/tool evidence confirms them.

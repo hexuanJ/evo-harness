@@ -639,6 +639,7 @@ def register_rag_tools(registry: ToolRegistry) -> ToolRegistry:
             timeout_seconds=15.0,
             max_attempts=2,
             retry_on=(OSError, json.JSONDecodeError),
+            side_effect_level="read_only",
         )
     )
     return registry

@@ -23,6 +23,7 @@ from .pedagogy import (
     SocraticQuestion,
     build_misconception_record,
     classify_mathtutor_task,
+    decay_mastery,
 )
 
 
@@ -68,6 +69,7 @@ class LearnerProfile:
     goal: str = ""
     language: str = "zh-CN"
     known_terms: list[str] = field(default_factory=list)
+    known_term_records: dict[str, dict[str, Any]] = field(default_factory=dict)
     misconceptions: dict[str, str] = field(default_factory=dict)
     misconception_records: dict[str, dict[str, Any]] = field(default_factory=dict)
     mastery: dict[str, float] = field(default_factory=dict)
@@ -75,6 +77,7 @@ class LearnerProfile:
     accommodations: list[str] = field(default_factory=list)
     recent_concepts: list[str] = field(default_factory=list)
     turn_count: int = 0
+    mastery_last_confirmed: dict[str, float] = field(default_factory=dict)
     updated_at: float = field(default_factory=utc_now)
 
     def to_dict(self) -> dict[str, Any]:
@@ -89,6 +92,10 @@ class LearnerProfile:
             goal=str(value.get("goal", "")),
             language=str(value.get("language", "zh-CN")),
             known_terms=[str(item) for item in value.get("known_terms", [])],
+            known_term_records={
+                str(key): dict(value)
+                for key, value in value.get("known_term_records", {}).items()
+            },
             misconceptions={
                 str(key): str(item)
                 for key, item in value.get("misconceptions", {}).items()
@@ -108,6 +115,10 @@ class LearnerProfile:
             accommodations=[str(item) for item in value.get("accommodations", [])],
             recent_concepts=[str(item) for item in value.get("recent_concepts", [])],
             turn_count=int(value.get("turn_count", 0)),
+            mastery_last_confirmed={
+                str(key): float(item)
+                for key, item in value.get("mastery_last_confirmed", {}).items()
+            },
             updated_at=float(value.get("updated_at", utc_now())),
         )
 
@@ -123,6 +134,11 @@ class MemoryEvent:
     new_value: Any = None
     reason: str = ""
     source_turn: str = ""
+    valid_at: float = field(default_factory=utc_now)
+    invalid_at: float | None = None
+    source: str = "system"
+    trust: str = "high"
+    superseded: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -505,6 +521,37 @@ class EducationSessionOrchestrator:
             r"(?:我以为|我误以为|误解|理解错)\s*[：:]?\s*([^\n。；]+)",
             text,
         )
+        known_match = re.search(
+            r"(?:我知道|已学|熟悉)\s*[：:]\s*([^\n。；]+)",
+            text,
+        )
+        if known_match and concept:
+            for raw_term in re.split(r"[、,，]", known_match.group(1)):
+                term = raw_term.strip()
+                if not term or term in profile.known_terms:
+                    continue
+                profile.known_terms.append(term)
+                profile.known_term_records[term] = {
+                    "term": term,
+                    "source": "student_stated",
+                    "trust": "medium",
+                    "observed_at": utc_now(),
+                    "status": "unconfirmed",
+                    "concept": concept,
+                }
+                events.append(
+                    MemoryEvent(
+                        learner_id=profile.learner_id,
+                        kind="known_term_added",
+                        field_name=term,
+                        old_value=None,
+                        new_value=term,
+                        reason="student stated known term",
+                        source_turn=turn.turn_id,
+                        source="student_stated",
+                        trust="medium",
+                    )
+                )
         if misconception_match and concept:
             detail = misconception_match.group(1).strip()
             old = profile.misconceptions.get(concept)
@@ -517,6 +564,19 @@ class EducationSessionOrchestrator:
             profile.misconception_records[misconception_record.misconception_id] = (
                 misconception_record.to_dict()
             )
+            conflicting_terms = [
+                term for term in profile.known_terms if term in detail
+            ]
+            for term in conflicting_terms:
+                known_record = profile.known_term_records.setdefault(
+                    term,
+                    {"term": term, "source": "student_stated"},
+                )
+                known_record["status"] = "conflicted_misconception"
+                known_record["trust"] = "low"
+                known_record["conflict_misconception_id"] = (
+                    misconception_record.misconception_id
+                )
             if old != detail:
                 events.append(
                     MemoryEvent(
@@ -526,6 +586,9 @@ class EducationSessionOrchestrator:
                         old_value=old,
                         new_value=detail,
                         reason="learner described a misconception",
+                        source="student_stated",
+                        trust="medium",
+                        superseded=bool(conflicting_terms),
                         source_turn=turn.turn_id,
                     )
                 )
@@ -553,6 +616,7 @@ class EducationSessionOrchestrator:
             old_mastery = profile.mastery.get(concept, 0.0)
             new_mastery = min(1.0, max(float(old_mastery), 0.75))
             profile.mastery[concept] = new_mastery
+            profile.mastery_last_confirmed[concept] = utc_now()
             events.append(
                 MemoryEvent(
                     learner_id=profile.learner_id,
@@ -618,6 +682,14 @@ class EducationSessionOrchestrator:
             known_concepts=profile.recent_concepts + list(profile.mastery),
         )
         concept = classified["concept"]
+        effective_mastery = {
+            key: decay_mastery(
+                value,
+                last_confirmed_at=profile.mastery_last_confirmed.get(key),
+                now=utc_now(),
+            )
+            for key, value in profile.mastery.items()
+        }
         skill = self.bkt.skill(
             concept,
             prior=profile.mastery.get(concept, 0.0),
@@ -627,6 +699,12 @@ class EducationSessionOrchestrator:
                 "model": "BKT",
                 "probability_known": round(skill.probability_known, 6),
                 "observations": skill.observations,
+            },
+            "mastery_decay": {
+                "stored": profile.mastery.get(concept, 0.0),
+                "effective": effective_mastery.get(concept, 0.0),
+                "last_confirmed_at": profile.mastery_last_confirmed.get(concept),
+                "half_life_days": 30.0,
             },
         }
         evidence = evidence or EvidencePack()
@@ -645,7 +723,7 @@ class EducationSessionOrchestrator:
         if classified["intent"] in {"request_explanation", "request_practice", "report_understanding"}:
             missing_prerequisites = self.prerequisite_gate.missing(
                 concept,
-                profile.mastery,
+                effective_mastery,
                 gate=self.policy.mastery_gate,
             )
             if missing_prerequisites:

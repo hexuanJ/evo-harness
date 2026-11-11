@@ -811,3 +811,47 @@ python3 scripts/check_env.py
 - Added dependency-free BKT grid calibration over L0, learn, guess and slip.
 
 - Current regression: 142 tests passed.
+
+## v0.26 Side-Effect Safety, Loop Reliability and Memory Governance
+
+### Tool call three-state semantics
+
+- Added `Tool.side_effect_level` and `Tool.idempotent`.
+- Added read-only, idempotent-write, verifiable-write, irreversible and
+  external-unverifiable classes.
+- Added `ToolExecutionResult.outcome` with `ok`, `failed` and `in_doubt`.
+- External-unverifiable timeout now returns `in_doubt`; read-only timeout remains
+  retryable/failed.
+
+### Idempotency and replay
+
+- Added canonical argument serialization and SHA-256 idempotency keys.
+- Excluded volatile keys: timestamp, request_id, nonce and random.
+- Added append-only `ToolEffectStore`.
+- Same-key successful/in-doubt effects can return historical results without
+  invoking the handler again.
+
+### Loop detection
+
+- Added per-run signatures from tool name plus normalized arguments.
+- Second repeated signature emits `tool.call.repeated`.
+- Third repeated signature emits `loop_detected`, stops AgentLoop and records
+  `run.stopped.loop_detected`.
+
+### Failure-injection regression
+
+- Added 10 executable cases covering material missing, schema rejection,
+  hallucinated tool, bounded retry, external timeout, compaction fidelity,
+  prompt injection, approval denial, failure circuit and repeated-call loop.
+
+### Memory governance
+
+- Added known-term provenance records with source, trust, status and concept.
+- Student-stated terms start as medium-trust/unconfirmed.
+- If a statement conflicts with a misconception, trust drops to low and the
+  record becomes conflicted.
+- Added MemoryEvent valid_at, invalid_at, source, trust and superseded fields.
+- Added mastery `last_confirmed_at`, 30-day half-life effective decay and decay
+  metadata in education plans.
+
+- Current regression: 159 tests passed.

@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.25
+# EvoHarness Architecture v0.26
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -55,6 +55,9 @@ EvoHarness is a small, auditable agent runtime.
     compaction, with lost entities exposed in trace events.
 26. Tutor Benchmark Plane: MathTutorBench-style task labels, structured
     misconception records, delayed post-tests and quiz difficulty mixes.
+27. Safety Reliability Plane: side-effect classes, idempotency keys, effect store,
+    ok/failed/in_doubt outcomes, repeated-call loop detection, provenance-aware
+    learner memory and mastery decay.
 
 ## Current loop
 

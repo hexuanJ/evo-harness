@@ -424,3 +424,19 @@ def classify_mathtutor_task(text: str, *, intent: str | None = None) -> str:
     if intent in {"request_explanation", "request_practice"}:
         return "problem_solving"
     return "pedagogical_feedback"
+
+
+def decay_mastery(
+    mastery: float,
+    *,
+    last_confirmed_at: float | None,
+    now: float,
+    half_life_days: float = 30.0,
+) -> float:
+    """Exponential retention decay; no timestamp means no decay yet."""
+
+    if last_confirmed_at is None:
+        return float(mastery)
+    elapsed_days = max(0.0, (now - float(last_confirmed_at)) / 86400.0)
+    decay = 0.5 ** (elapsed_days / max(0.1, half_life_days))
+    return round(float(mastery) * decay, 6)

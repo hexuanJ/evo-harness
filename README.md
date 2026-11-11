@@ -1,4 +1,4 @@
-# EvoHarness v0.25
+# EvoHarness v0.26
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -239,6 +239,24 @@ evo-harness education-rsi approve <candidate_id> \
 ```
 
 candidate 只允许小范围调整教学阈值，例如 retrieval top-k、最低证据数、低掌握度阈值和最大提示深度。系统会在同一批教育 episode 下重放 baseline / candidate，任何 episode pass rate、route accuracy、evidence sufficiency、retrieval recall 等指标回退都会拒绝。通过重放的候选也仍需人工审批，再写入带哈希校验的 active policy pointer。
+
+## v0.26 可靠性深水区：副作用幂等、重复熔断、失败注入与记忆治理
+
+1. **副作用分级**：Tool 新增 `side_effect_level`；read-only / idempotent-write /
+   verifiable-write / irreversible / external-unverifiable 分别采用不同超时与重试策略。
+2. **三态结果**：tool result 从 ok/failed 扩展为 ok / failed / in_doubt。超时不再简单折叠成失败；
+   external-unverifiable timeout 返回 `in_doubt`，避免盲目重放副作用。
+3. **幂等键与 effect store**：`run_id + tool + canonical args` 生成稳定 key，canonicalization
+   排除 timestamp/request_id/nonce/random。同 key 成功或 in_doubt 后可直接返回历史结果，不重复执行。
+4. **重复调用熔断**：失败熔断治工具挂掉，重复熔断治模型原地打转。同 run 内同 tool + normalized args
+   第 2 次警告、第 3 次终止，新增 repeated / loop trace。
+5. **10 条失败注入回归**：材料缺失、schema 拒绝、幻觉工具、重试边界、external timeout in_doubt、
+   compaction fidelity、prompt injection、审批拒绝、失败熔断、重复调用循环。
+6. **记忆治理**：known terms 带 source/trust/status；学生陈述只是 medium/unconfirmed；
+   与 misconception 冲突时降为 low/conflicted。MemoryEvent 增加 valid_at / invalid_at / source /
+   trust / superseded。mastery 增加 last_confirmed 和 30 天半衰期 effective decay。
+
+当前 159 项测试通过。
 
 ## v0.25 MathTutor 对齐、误解结构化与延迟后测
 

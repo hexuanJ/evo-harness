@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import time
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -28,6 +31,37 @@ SENSITIVE_KEY_MARKERS = {
     "secret",
     "token",
 }
+
+VOLATILE_ARGUMENT_KEYS = {"timestamp", "request_id", "nonce", "random"}
+
+SIDE_EFFECT_LEVELS = {
+    "read_only",
+    "idempotent_write",
+    "verifiable_write",
+    "irreversible",
+    "external_unverifiable",
+}
+
+
+def canonical_tool_args(args: dict[str, Any]) -> str:
+    """Stable serialization for keys/signatures; excludes declared volatile fields."""
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                key: clean(child)
+                for key, child in sorted(value.items())
+                if key.lower() not in VOLATILE_ARGUMENT_KEYS
+            }
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        return value
+
+    return json.dumps(clean(args), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def sha256_text(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def redact_value(value: Any) -> Any:
@@ -82,6 +116,13 @@ class ToolExecutionResult:
     circuit_open: bool = False
     circuit_state: str = "closed"
     ablations: list[str] = field(default_factory=list)
+    outcome: str = "failed"
+    idempotency_key: str | None = None
+    replayed: bool = False
+    repeated_count: int = 1
+    loop_warning: bool = False
+    loop_detected: bool = False
+    side_effect_level: str = "read_only"
 
 
 @dataclass
@@ -122,6 +163,33 @@ class ToolCircuitBreaker:
         return "closed"
 
 
+class ToolEffectStore:
+    """Append-only record of attempted side effects, keyed for safe replays."""
+
+    def __init__(self, root: str | Path):
+        self.root = Path(root)
+
+    @property
+    def path(self) -> Path:
+        return self.root / "tool_effects.jsonl"
+
+    def lookup(self, idempotency_key: str) -> dict[str, Any] | None:
+        if not self.path.exists():
+            return None
+        for line in reversed(self.path.read_text(encoding="utf-8").splitlines()):
+            if not line.strip():
+                continue
+            value = json.loads(line)
+            if value.get("idempotency_key") == idempotency_key:
+                return value
+        return None
+
+    def record(self, value: dict[str, Any]) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(value, ensure_ascii=False, default=str) + "\n")
+
+
 class ToolExecutor:
     """Execute one tool with schema validation, timeout, retry and audit data."""
 
@@ -138,6 +206,8 @@ class ToolExecutor:
         enable_retry: bool = True,
         enable_content_guard: bool = True,
         enable_circuit_breaker: bool = True,
+        effect_store: ToolEffectStore | None = None,
+        repeated_call_limit: int = 3,
     ):
         self.registry = registry
         self.default_timeout = default_timeout
@@ -149,14 +219,30 @@ class ToolExecutor:
         self.enable_retry = enable_retry
         self.enable_content_guard = enable_content_guard
         self.enable_circuit_breaker = enable_circuit_breaker
+        self.effect_store = effect_store
+        self.repeated_call_limit = max(2, repeated_call_limit)
+        self._call_counts: dict[tuple[str, str], int] = {}
+        self._loop_warnings: set[tuple[str, str]] = set()
 
     async def execute(
         self,
         name: str,
         args: dict[str, Any],
         policy: Policy,
+        *,
+        execution_context: dict[str, Any] | None = None,
     ) -> ToolExecutionResult:
         started = time.monotonic()
+        context = dict(execution_context or {})
+        run_id = str(context.get("run_id", "unscoped"))
+        idempotency_key = str(
+            context.get("idempotency_key")
+            or (
+                f"{run_id}:{name}:"
+                + sha256_text(canonical_tool_args(args))
+            )
+        )
+        call_signature = f"{run_id}:{name}:{sha256_text(canonical_tool_args(args))}"
         ablations: list[str] = []
         if not self.enable_schema_validation:
             ablations.append("schema_validation")
@@ -176,6 +262,9 @@ class ToolExecutor:
                 validation_errors=[f"tool {name} is not registered"],
                 circuit_state="disabled" if not self.enable_circuit_breaker else "closed",
                 ablations=ablations,
+                outcome="failed",
+                idempotency_key=idempotency_key,
+                side_effect_level="read_only",
             )
 
         circuit_open = False
@@ -192,6 +281,8 @@ class ToolExecutor:
                     circuit_open=True,
                     circuit_state=circuit_state,
                     ablations=ablations,
+                    outcome="failed",
+                    idempotency_key=idempotency_key,
                 )
         else:
             circuit_state = "disabled"
@@ -208,7 +299,67 @@ class ToolExecutor:
                 validation_errors=[str(exc)],
                 circuit_state=circuit_state,
                 ablations=ablations,
+                outcome="failed",
+                idempotency_key=idempotency_key,
+                side_effect_level="read_only",
             )
+
+        repeated_count = self._call_counts.get((run_id, call_signature), 0) + 1
+        self._call_counts[(run_id, call_signature)] = repeated_count
+        loop_warning = repeated_count >= self.repeated_call_limit - 1
+        loop_detected = repeated_count >= self.repeated_call_limit
+        if loop_detected:
+            return ToolExecutionResult(
+                result=ToolResult(
+                    False,
+                    {
+                        "repeated_count": repeated_count,
+                        "tool": name,
+                        "signature": call_signature,
+                    },
+                    "loop detected: same tool and normalized arguments repeated",
+                ),
+                duration_seconds=time.monotonic() - started,
+                loop_warning=True,
+                loop_detected=True,
+                repeated_count=repeated_count,
+                idempotency_key=idempotency_key,
+                circuit_state=circuit_state,
+                ablations=ablations,
+                outcome="failed",
+                side_effect_level="read_only",
+            )
+
+        if self.effect_store is not None:
+            historical = self.effect_store.lookup(idempotency_key)
+            if historical is not None and historical.get("outcome") in {"ok", "in_doubt"}:
+                historical_result = historical.get("result", {})
+                replayed = ToolResult(
+                    bool(historical_result.get("ok", False)),
+                    historical_result.get("data"),
+                    historical_result.get("error"),
+                    outcome=str(historical_result.get("outcome", "ok")),
+                )
+                return ToolExecutionResult(
+                    result=ToolResult(
+                        replayed.ok,
+                        {
+                            **(replayed.data if isinstance(replayed.data, dict) else {}),
+                            "idempotent_replay": True,
+                        },
+                        replayed.error,
+                        outcome=replayed.outcome,
+                    ),
+                    duration_seconds=time.monotonic() - started,
+                    idempotency_key=idempotency_key,
+                    replayed=True,
+                    repeated_count=repeated_count,
+                    loop_warning=loop_warning,
+                    circuit_state=circuit_state,
+                    ablations=ablations,
+                    outcome=replayed.outcome,
+                    side_effect_level=str(tool.side_effect_level),
+                )
 
         approval_required = bool(tool.approval_required) or (
             tool.danger_level in policy.require_approval_for
@@ -240,6 +391,9 @@ class ToolExecutor:
                     approval_decision=decision,
                     circuit_state=circuit_state,
                     ablations=ablations,
+                    outcome="failed",
+                    idempotency_key=idempotency_key,
+                    side_effect_level=str(tool.side_effect_level),
                 )
 
         timeout = float(getattr(tool, "timeout_seconds", self.default_timeout))
@@ -248,6 +402,10 @@ class ToolExecutor:
             max_attempts = 1
         retry_on = tuple(getattr(tool, "retry_on", ()) or ())
         retry_on_result_failure = bool(getattr(tool, "retry_on_result_failure", False))
+        side_effect_level = str(
+            tool.side_effect_level if tool.side_effect_level in SIDE_EFFECT_LEVELS else "external_unverifiable"
+        )
+        retryable_side_effect = side_effect_level in {"read_only", "idempotent_write"}
         attempts = 0
         last_result: ToolResult | None = None
         timed_out = False
@@ -268,9 +426,14 @@ class ToolExecutor:
                 timed_out = True
                 last_result = ToolResult(
                     False,
-                    None,
+                    {
+                        "status": "in_doubt" if not retryable_side_effect else "failed",
+                        "side_effect_level": side_effect_level,
+                    },
                     f"tool timed out after {timeout} seconds",
                 )
+                if retryable_side_effect and attempts < max_attempts:
+                    continue
                 break
             except retry_on as exc:
                 if attempts >= max_attempts:
@@ -279,9 +442,15 @@ class ToolExecutor:
             except Exception as exc:
                 last_result = ToolResult(
                     False,
-                    None,
+                    (
+                        {"status": "in_doubt", "side_effect_level": side_effect_level}
+                        if side_effect_level in {"verifiable_write", "irreversible", "external_unverifiable"}
+                        else None
+                    ),
                     redact_error(str(exc)),
                 )
+                if side_effect_level in {"verifiable_write", "irreversible", "external_unverifiable"}:
+                    outcome = "in_doubt"
                 break
 
         assert last_result is not None
@@ -300,6 +469,27 @@ class ToolExecutor:
         else:
             circuit_state = self.circuit_breaker.record_failure(name)
             circuit_open = circuit_state == "open"
+        outcome = "ok" if last_result.ok else "in_doubt" if bool(
+            isinstance(last_result.data, dict) and last_result.data.get("status") == "in_doubt"
+        ) else "failed"
+        if self.effect_store is not None and outcome in {"ok", "in_doubt"} and not loop_detected:
+            self.effect_store.record(
+                {
+                    "idempotency_key": idempotency_key,
+                    "run_id": run_id,
+                    "tool": name,
+                    "args_hash": call_signature,
+                    "side_effect_level": side_effect_level,
+                    "outcome": outcome,
+                    "result": {
+                        "ok": last_result.ok,
+                        "data": last_result.data,
+                        "error": last_result.error,
+                        "outcome": outcome,
+                    },
+                    "recorded_at": time.time(),
+                }
+            )
         return ToolExecutionResult(
             result=last_result,
             attempts=attempts,
@@ -313,4 +503,10 @@ class ToolExecutor:
             circuit_open=circuit_open,
             circuit_state=circuit_state,
             ablations=list(dict.fromkeys(ablations)),
+            outcome=outcome,
+            idempotency_key=idempotency_key,
+            side_effect_level=side_effect_level,
+            repeated_count=repeated_count,
+            loop_warning=loop_warning,
+            loop_detected=loop_detected,
         )

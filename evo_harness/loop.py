@@ -161,6 +161,7 @@ class AgentLoop:
 
         schemas = self.registry.openai_schemas()
         final_message = ""
+        stop_reason: str | None = None
 
         for step in range(self.policy.max_steps):
             token_budget_reached = (
@@ -352,6 +353,11 @@ class AgentLoop:
                         name=name,
                         args=args,
                         policy=self.policy,
+                        execution_context={
+                            "run_id": run_id,
+                            "step": step,
+                            "call_id": call_id,
+                        },
                     )
                     result = execution.result
                     observation = {
@@ -492,9 +498,33 @@ class AgentLoop:
                             execution.circuit_state if execution else "unknown"
                         ),
                         "ablations": execution.ablations if execution else [],
+                        "outcome": execution.outcome,
+                        "idempotency_key": execution.idempotency_key,
+                        "replayed": execution.replayed,
+                        "repeated_count": execution.repeated_count,
+                        "side_effect_level": execution.side_effect_level,
                     },
                     parent_id=req_event.event_id,
                 )
+
+                if execution.loop_warning and not execution.loop_detected:
+                    await self._emit(
+                        run_id,
+                        "tool.call.repeated",
+                        {
+                            "step": step,
+                            "call_id": call_id,
+                            "tool": name,
+                            "repeated_count": execution.repeated_count,
+                        },
+                        parent_id=req_event.event_id,
+                    )
+
+                if execution.loop_detected:
+                    stop_reason = "loop_detected"
+                    final_message = (
+                        "已检测到同参数重复调用循环，运行被停止。"
+                    )
 
                 messages.append(
                     {
@@ -503,6 +533,20 @@ class AgentLoop:
                         "content": json.dumps(observation, ensure_ascii=False, default=str),
                     }
                 )
+
+                if stop_reason:
+                    await self._emit(
+                        run_id,
+                        f"{self.lifecycle_prefix}.stopped.loop_detected",
+                        {
+                            "repeated_count": execution.repeated_count,
+                            "tool": name,
+                        },
+                    )
+                    break
+
+            if stop_reason:
+                break
 
         if not final_message:
             final_message = "达到最大步数仍未产生最终结果。"

@@ -100,3 +100,47 @@ def test_safety_and_teacher_escalation(tmp_path: Path):
     assert plan.teacher_escalation is True
     assert plan.graph_id is None
     assert plan.route == "safe_boundary_and_teacher_escalation"
+
+
+def test_known_terms_have_provenance_and_conflict_guard(tmp_path):
+    memory = LearnerMemoryStore(tmp_path / "memory")
+    orchestrator = EducationSessionOrchestrator(memory=memory)
+    known = EducationTurn(
+        learner_id="learner-memory",
+        text="概念：细胞\n我知道：细胞膜",
+        concept="细胞",
+    )
+    orchestrator.plan(known)
+    profile = memory.load("learner-memory")
+    record = profile.known_term_records["细胞膜"]
+
+    assert record["source"] == "student_stated"
+    assert record["trust"] == "medium"
+    assert record["status"] == "unconfirmed"
+
+    conflict = EducationTurn(
+        learner_id="learner-memory",
+        text="概念：细胞\n我以为：细胞膜存储遗传物质",
+        concept="细胞",
+    )
+    orchestrator.plan(conflict)
+    profile = memory.load("learner-memory")
+    assert profile.known_term_records["细胞膜"]["status"] == "conflicted_misconception"
+    assert profile.known_term_records["细胞膜"]["trust"] == "low"
+    assert any(event["kind"] == "misconception_added" and event["superseded"] for event in memory.events("learner-memory"))
+
+
+def test_mastery_has_decay_metadata(tmp_path):
+    memory = LearnerMemoryStore(tmp_path / "memory")
+    orchestrator = EducationSessionOrchestrator(memory=memory)
+    understood = EducationTurn(
+        learner_id="learner-decay",
+        text="现在懂了",
+        concept="分数",
+    )
+    plan = orchestrator.plan(understood)
+    assert plan.pedagogy["mastery_decay"]["stored"] == 0.0
+    assert plan.pedagogy["mastery_decay"]["effective"] <= 0.75
+    assert plan.pedagogy["mastery_decay"]["half_life_days"] == 30.0
+    second = orchestrator.plan(understood)
+    assert second.pedagogy["mastery_decay"]["stored"] == 0.75

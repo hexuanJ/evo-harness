@@ -472,6 +472,10 @@ class GraphRunner:
             name=node.tool_name,
             args=args,
             policy=self._node_policy(node),
+            execution_context={
+                "run_id": run_id,
+                "node": node.name,
+            },
         )
         result = execution.result
         injection_flags = ContentGuard.inspect(node.tool_name, result)
@@ -511,6 +515,11 @@ class GraphRunner:
                 "injection_flags": execution.injection_flags,
                 "circuit_state": execution.circuit_state,
                 "ablations": execution.ablations,
+                "outcome": execution.outcome,
+                "idempotency_key": execution.idempotency_key,
+                "replayed": execution.replayed,
+                "repeated_count": execution.repeated_count,
+                "side_effect_level": execution.side_effect_level,
             },
         )
         if execution.circuit_open:
@@ -521,6 +530,16 @@ class GraphRunner:
                     "node": node.name,
                     "tool": node.tool_name,
                     "state": execution.circuit_state,
+                },
+            )
+        if execution.loop_detected:
+            await self._emit(
+                run_id,
+                "graph.tool.loop_detected",
+                {
+                    "node": node.name,
+                    "tool": node.tool_name,
+                    "repeated_count": execution.repeated_count,
                 },
             )
 

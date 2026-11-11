@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.25 result: **142 passed**.
+v0.26 result: **159 passed**.
 
 Additional real-model regression after the changes:
 
@@ -103,6 +103,10 @@ Additional real-model regression after the changes:
 | Structured misconception | root cause, signals, remediation and active/resolved status |
 | Delayed post-test | schedule, due-turn routing, retention and transfer results |
 | Socratic mode | one-question-per-turn routing and question payload |
+| Failure-injection regression | 10 cases cover missing material, invalid schema, hallucinated tool, bounded retry, in-doubt timeout, compaction, injection, approval denial, circuit breaker and loop detection |
+| Idempotent execution | stable idempotency keys, effect store replay, external timeout becomes in_doubt |
+| Loop reliability | same tool + normalized args warns then stops; volatile args excluded from signatures |
+| Memory governance | term provenance/trust/status, conflict supersession, mastery last-confirmed time and 30-day decay |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly

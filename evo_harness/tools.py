@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import string
+from dataclasses import asdict, dataclass, field
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
@@ -16,6 +17,11 @@ class ToolResult:
     ok: bool
     data: Any
     error: str | None = None
+    outcome: str = "ok"
+
+    def __post_init__(self) -> None:
+        if self.outcome == "ok" and not self.ok:
+            self.outcome = "failed"
 
 
 @dataclass
@@ -30,6 +36,8 @@ class Tool:
     retry_on_result_failure: bool = False
     danger_level: str = "normal"
     approval_required: bool = False
+    side_effect_level: str = "read_only"
+    idempotent: bool = True
 
 
 class ToolRegistry:
@@ -210,6 +218,7 @@ def default_registry() -> ToolRegistry:
             timeout_seconds=30.0,
             max_attempts=2,
             retry_on=(OSError,),
+            side_effect_level="read_only",
         )
     )
 
@@ -230,6 +239,8 @@ def default_registry() -> ToolRegistry:
             timeout_seconds=30.0,
             max_attempts=1,
             danger_level="dangerous",
+            side_effect_level="idempotent_write",
+            idempotent=True,
         )
     )
 
@@ -248,6 +259,7 @@ def default_registry() -> ToolRegistry:
             timeout_seconds=30.0,
             max_attempts=2,
             retry_on=(OSError,),
+            side_effect_level="read_only",
         )
     )
 
@@ -272,6 +284,7 @@ def default_registry() -> ToolRegistry:
             timeout_seconds=30.0,
             max_attempts=2,
             retry_on=(OSError, json.JSONDecodeError),
+            side_effect_level="read_only",
         )
     )
 
@@ -293,6 +306,7 @@ def default_registry() -> ToolRegistry:
             max_attempts=2,
             retry_on=(httpx.TransportError,),
             danger_level="network",
+            side_effect_level="read_only",
         )
     )
 

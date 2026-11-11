@@ -368,6 +368,8 @@ class MCPToolBridge:
                         # MCP is an arbitrary execution boundary.  Explicit
                         # approval is mandatory; config cannot disable this.
                         approval_required=True,
+                        side_effect_level="external_unverifiable",
+                        idempotent=False,
                     )
                 )
                 registered.append(local_name)
