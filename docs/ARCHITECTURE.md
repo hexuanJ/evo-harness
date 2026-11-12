@@ -1,4 +1,4 @@
-# EvoHarness Architecture v0.26
+# EvoHarness Architecture v0.29
 
 EvoHarness is a small, auditable agent runtime.
 
@@ -58,6 +58,10 @@ EvoHarness is a small, auditable agent runtime.
 27. Safety Reliability Plane: side-effect classes, idempotency keys, effect store,
     ok/failed/in_doubt outcomes, repeated-call loop detection, provenance-aware
     learner memory and mastery decay.
+28. RSI Governance Plane: editable-policy allowlist, safe bounds, stable candidate
+    attribution, policy archive, red-team patch rejection.
+29. Education Process Plane: argument accuracy for tool parameters, RAG corpus
+    freshness, difficulty/task slices and education readiness reporting.
 
 ## Current loop
 

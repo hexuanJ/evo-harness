@@ -69,7 +69,13 @@ from .mcp import MCPToolBridge, load_mcp_config
 from .model import OpenAICompatibleModel
 from .policy import default_policy
 from .promotion import RoutingPromotionStore
-from .rag import BM25RagSearch, RagIndex, ingest_directory, rag_search
+from .rag import (
+    BM25RagSearch,
+    RagIndex,
+    check_rag_freshness,
+    ingest_directory,
+    rag_search,
+)
 from .rag_eval import run_rag_eval
 from .stability import analyze_stability, render_stability, save_stability_report
 from .routing_experiment import (
@@ -825,6 +831,18 @@ def rag_eval_cli(
     )
     print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
     print(f"Report: {output_path}")
+
+
+def rag_freshness_cli(
+    *,
+    corpus_dir: Path,
+    index_path: Path,
+) -> None:
+    report = check_rag_freshness(
+        index_path=index_path,
+        corpus_dir=corpus_dir,
+    )
+    print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
 
 
 def load_report_patterns(patterns: list[str]) -> list[dict[str, Any]]:
@@ -1630,6 +1648,18 @@ def main() -> None:
     rag_eval_parser.add_argument(
         "--reports-dir",
         default="./.evo/rag_eval",
+    )
+    rag_freshness_parser = rag_sub.add_parser(
+        "freshness",
+        help="Detect changed, missing or unindexed corpus files",
+    )
+    rag_freshness_parser.add_argument(
+        "--corpus-dir",
+        default="./workspace/edu/materials",
+    )
+    rag_freshness_parser.add_argument(
+        "--index-path",
+        default="./workspace/.evo/rag_index.json",
     )
 
     rsi_parser = sub.add_parser(
@@ -2508,6 +2538,11 @@ def main() -> None:
                     min_term_recall=args.min_term_recall,
                     query_expansion=not args.no_query_expansion,
                     reports_dir=Path(args.reports_dir).resolve(),
+                )
+            elif args.rag_command == "freshness":
+                rag_freshness_cli(
+                    corpus_dir=Path(args.corpus_dir).resolve(),
+                    index_path=Path(args.index_path).resolve(),
                 )
         except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
             parser.error(str(exc))

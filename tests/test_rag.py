@@ -14,6 +14,7 @@ from evo_harness.rag import (
     RagIndex,
     build_evidence_pack,
     chunk_markdown,
+    check_rag_freshness,
     ingest_directory,
     rag_search,
 )
@@ -178,3 +179,24 @@ def test_rag_explain_graph_definition_validates():
     assert graph.nodes["retrieve_material"].model_role is None
     assert graph.nodes["concept_planner"].model_role == "planner"
     assert graph.nodes["education_writer"].model_role == "writer"
+
+
+def test_rag_freshness_detects_changed_missing_and_unindexed(tmp_path):
+    corpus = tmp_path / "materials"
+    corpus.mkdir()
+    source = corpus / "cells.md"
+    source.write_text("# 细胞\n\n细胞膜控制物质进出。", encoding="utf-8")
+    removed = corpus / "old.md"
+    removed.write_text("# 旧材料\n\n旧内容。", encoding="utf-8")
+    index_path = tmp_path / "index.json"
+    index, _path = ingest_directory(corpus, index_path=index_path)
+    removed.unlink()
+    (corpus / "new.md").write_text("# 新材料\n\n新内容。", encoding="utf-8")
+    source.write_text("# 细胞\n\n细胞膜和细胞核共同工作。", encoding="utf-8")
+
+    report = check_rag_freshness(index_path=index_path, corpus_dir=corpus)
+    assert report.fresh is False
+    assert str(source.resolve()) in report.changed_files
+    assert str(removed.resolve()) in report.missing_files
+    assert str((corpus / "new.md").resolve()) in report.unindexed_files
+    assert report.stale_chunk_count >= 1

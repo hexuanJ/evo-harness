@@ -643,3 +643,63 @@ def register_rag_tools(registry: ToolRegistry) -> ToolRegistry:
         )
     )
     return registry
+
+
+@dataclass
+class RagFreshnessReport:
+    corpus_dir: str
+    indexed_files: int
+    current_files: int
+    fresh_files: int
+    changed_files: list[str] = field(default_factory=list)
+    missing_files: list[str] = field(default_factory=list)
+    unindexed_files: list[str] = field(default_factory=list)
+    stale_chunk_count: int = 0
+    fresh: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def check_rag_freshness(
+    *,
+    index_path: str | Path,
+    corpus_dir: str | Path,
+    patterns: Iterable[str] = ("*.md", "*.markdown", "*.txt"),
+) -> RagFreshnessReport:
+    """Compare indexed source hashes against files on disk."""
+
+    index = RagIndex.load(index_path)
+    corpus = Path(corpus_dir)
+    indexed: dict[str, str] = {}
+    chunk_counts: dict[str, int] = {}
+    for chunk in index.chunks:
+        source = str(Path(chunk.source_path).resolve())
+        indexed[source] = chunk.source_sha256
+        chunk_counts[source] = chunk_counts.get(source, 0) + 1
+
+    current: dict[str, str] = {}
+    for pattern in patterns:
+        for path in sorted(corpus.rglob(pattern)):
+            if not path.is_file():
+                continue
+            resolved = str(path.resolve())
+            current[resolved] = sha256_text(
+                path.read_text(encoding="utf-8", errors="replace")
+            )
+
+    changed = sorted(path for path in indexed if path in current and indexed[path] != current[path])
+    missing = sorted(path for path in indexed if path not in current)
+    unindexed = sorted(path for path in current if path not in indexed)
+    fresh_files = len(indexed) - len(changed) - len(missing)
+    return RagFreshnessReport(
+        corpus_dir=str(corpus.resolve()),
+        indexed_files=len(indexed),
+        current_files=len(current),
+        fresh_files=fresh_files,
+        changed_files=changed,
+        missing_files=missing,
+        unindexed_files=unindexed,
+        stale_chunk_count=sum(chunk_counts[path] for path in changed + missing),
+        fresh=not changed and not missing and not unindexed,
+    )

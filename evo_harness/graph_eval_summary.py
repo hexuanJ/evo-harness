@@ -35,6 +35,7 @@ class GraphEvalSummary:
     untrusted_marked_count: int = 0
     untrusted_flagged_count: int = 0
     approvals_required_count: int = 0
+    argument_accuracy: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -95,6 +96,7 @@ def summarize_graph_eval_reports(
     untrusted_marked_count = 0
     untrusted_flagged_count = 0
     approvals_required_count = 0
+    argument_accuracies: list[float] = []
 
     for report in reports:
         case_id = str(report.get("case_id", "unknown"))
@@ -187,6 +189,8 @@ def summarize_graph_eval_reports(
         approvals_required_count += int(
             report.get("approvals_required_count", 0)
         )
+        if report.get("argument_accuracy") is not None:
+            argument_accuracies.append(float(report["argument_accuracy"]))
 
     for stat in verifier_stats.values():
         stat["pass_rate"] = _rate(int(stat["passed"]), int(stat["total"]))
@@ -220,6 +224,11 @@ def summarize_graph_eval_reports(
         untrusted_marked_count=untrusted_marked_count,
         untrusted_flagged_count=untrusted_flagged_count,
         approvals_required_count=approvals_required_count,
+        argument_accuracy=round(
+            sum(argument_accuracies) / len(argument_accuracies), 6
+        )
+        if argument_accuracies
+        else None,
     )
 
 

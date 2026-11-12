@@ -902,3 +902,13 @@ python3 scripts/check_env.py
   editing and no-op policy patches.
 
 - Current regression: 164 tests passed.
+
+## v0.29 Argument Accuracy, RAG Freshness and Education Readiness
+
+- Added filesystem argument accuracy to graph evaluation.
+- Added aggregate argument accuracy to graph eval summaries.
+- Added RAG freshness detection for changed, missing and unindexed corpus files.
+- Added `rag freshness` CLI.
+- Added education readiness matrix and explicit remaining gaps.
+
+- Current regression: 165 tests passed.

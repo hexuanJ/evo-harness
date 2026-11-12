@@ -733,3 +733,16 @@ evo-harness graph eval summary \
   --graph edu.explain-concept.graph \
   --save
 ```
+
+## v0.29 Argument Accuracy and RAG Freshness
+
+1. Graph eval now reports `argument_accuracy`: filesystem tool calls must point
+   at the expected material/output object. This mechanically catches topical
+   drift such as reading photosynthesis material for a cells task.
+2. Graph summaries aggregate argument accuracy.
+3. Added `evo-harness rag freshness`: compares indexed source hashes against
+   corpus files and reports changed, missing and unindexed files.
+4. Added `docs/EDUCATION_READINESS.md`, an education-domain readiness matrix
+   separating implemented capabilities from honest remaining gaps.
+
+Current regression: 165 passed.

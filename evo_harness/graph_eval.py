@@ -79,6 +79,7 @@ class GraphEvalReport:
     node_usage: dict[str, dict[str, int]] = field(default_factory=dict)
     node_cost: dict[str, dict[str, Any]] = field(default_factory=dict)
     tags: dict[str, str] = field(default_factory=dict)
+    argument_accuracy: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -432,6 +433,16 @@ def verify_graph_result(
             )
         )
 
+    argument_checks = _argument_accuracy(case, result, workspace)
+    if argument_checks is not None:
+        checks.append(
+            Verification(
+                "argument_accuracy",
+                argument_checks == 1.0,
+                f"argument accuracy={argument_checks:.4f}",
+            )
+        )
+
     if case.expected_output_path:
         output = _resolved(workspace, case.expected_output_path)
         exists = output.is_file() and output.stat().st_size > 0
@@ -453,6 +464,52 @@ def verify_graph_result(
         )
 
     return checks
+
+
+def argument_accuracy(case: GraphEvalCase, result: GraphRunResult, workspace: Path) -> float | None:
+    """Measure whether filesystem calls point at the case's expected object."""
+
+    checks: list[tuple[str, bool]] = []
+    expected_material = (
+        _resolved(workspace, case.material_path) if case.material_path else None
+    )
+    expected_output = (
+        _resolved(workspace, case.expected_output_path)
+        if case.expected_output_path
+        else None
+    )
+    for start, finish in _tool_events(result):
+        tool = str(start.get("tool", ""))
+        args = start.get("args", {})
+        if tool == "fs_read" and expected_material is not None:
+            actual = args.get("path")
+            checks.append(
+                (
+                    f"fs_read:{actual}",
+                    _resolved(workspace, str(actual)) == expected_material,
+                )
+            )
+        elif tool == "fs_write" and expected_output is not None:
+            actual = args.get("path")
+            checks.append(
+                (
+                    f"fs_write:{actual}",
+                    _resolved(workspace, str(actual)) == expected_output,
+                )
+            )
+    return (
+        round(sum(passed for _name, passed in checks) / len(checks), 6)
+        if checks
+        else None
+    )
+
+
+def _argument_accuracy(
+    case: GraphEvalCase,
+    result: GraphRunResult,
+    workspace: Path,
+) -> float | None:
+    return argument_accuracy(case, result, workspace)
 
 
 class GraphEvalRunner:
@@ -545,6 +602,7 @@ class GraphEvalRunner:
             node_models=dict(result.node_models),
             node_usage={key: dict(value) for key, value in result.node_usage.items()},
             node_cost={key: dict(value) for key, value in result.node_cost.items()},
+            argument_accuracy=argument_accuracy(case, result, workspace),
         )
         self._save_report(report)
         return report
