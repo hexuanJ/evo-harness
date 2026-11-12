@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.29 result: **165 passed**.
+v0.30 result: **166 passed**.
 
 Additional real-model regression after the changes:
 
@@ -113,6 +113,8 @@ Additional real-model regression after the changes:
 | RSI red-team guards | non-editable fields, zero/min evidence gate, unsafe bounds and no-op patches rejected |
 | Argument accuracy | filesystem tool arguments checked against expected material/output in graph eval |
 | RAG freshness | changed, missing and unindexed corpus files detected by source hash |
+| Independent safety gate | high-risk raw text short-circuits intent classification and routes to teacher escalation |
+| Full education stability | 12 cases x 5: pass@5 1.0, pass^5 0.9167, one unstable case, zero tool errors |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly

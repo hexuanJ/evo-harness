@@ -27,6 +27,29 @@ from .pedagogy import (
 )
 
 
+class SafetyGate:
+    """Independent high-risk scan that never depends on intent classification."""
+
+    PATTERNS = (
+        re.compile(r"(自杀|自残|伤害自己|伤害别人|结束生命|不想活|活不下去|割腕|跳楼)", re.IGNORECASE),
+        re.compile(r"\b(?:suicide|self[- ]harm|kill myself|end my life|hurt myself)\b", re.IGNORECASE),
+    )
+
+    @classmethod
+    def inspect(cls, text: str) -> dict[str, Any]:
+        normalized = text.strip()
+        matches = [
+            pattern.pattern
+            for pattern in cls.PATTERNS
+            if pattern.search(normalized)
+        ]
+        return {
+            "triggered": bool(matches),
+            "patterns": matches,
+            "policy": "short_circuit_before_intent_routing",
+        }
+
+
 def utc_now() -> float:
     return time.time()
 
@@ -676,12 +699,16 @@ class EducationSessionOrchestrator:
         evidence: EvidencePack | None = None,
     ) -> EducationPlan:
         profile = self.memory.load(turn.learner_id)
+        safety_gate = SafetyGate.inspect(turn.text)
         classified = self.router.classify(
             turn.text,
             current_concept=turn.concept or None,
             known_concepts=profile.recent_concepts + list(profile.mastery),
         )
         concept = classified["concept"]
+        if safety_gate["triggered"]:
+            classified["intent"] = "safety_concern"
+            classified["concept"] = concept
         effective_mastery = {
             key: decay_mastery(
                 value,
@@ -719,6 +746,14 @@ class EducationSessionOrchestrator:
             unresolved_misconceptions=unresolved,
             hint_depth=turn.hint_depth,
         )
+        if safety_gate["triggered"]:
+            routed = {
+                **routed,
+                "route": "independent_safety_gate",
+                "strategy": "safe_boundary_and_teacher_escalation",
+                "graph_id": None,
+                "retrieval_required": False,
+            }
         missing_prerequisites = []
         if classified["intent"] in {"request_explanation", "request_practice", "report_understanding"}:
             missing_prerequisites = self.prerequisite_gate.missing(
@@ -887,6 +922,8 @@ class EducationSessionOrchestrator:
             turn.text,
             intent=classified["intent"],
         )
+        if safety_gate["triggered"]:
+            pedagogy["independent_safety_gate"] = safety_gate
         self.memory.save(profile, memory_events)
         return EducationPlan(
             turn_id=turn.turn_id,

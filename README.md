@@ -1,4 +1,21 @@
-# EvoHarness v0.28
+# EvoHarness v0.30
+
+## v0.30 Independent Safety Gate and Full pass^5
+
+1. Added an independent `SafetyGate` before intent classification. High-risk
+   learner text short-circuits to teacher escalation even if downstream
+   classification would label the turn as an explanation request.
+2. Completed education reliability: 12 cases x 5 runs.
+   - single-run pass rate: 0.9500;
+   - pass@5: 1.0000;
+   - pass^5: 0.9167;
+   - consistency: 0.9667;
+   - one unstable case: `edu-bench-explain-states-upper-primary` (2/5);
+   - mean duration: 15.3465s, stdev 3.4053;
+   - mean tokens: 3,674.67, stdev 685.92;
+   - tool errors: 0.
+
+Current regression: 166 tests passed.
 
 一个最小、可审计、可扩展的 Agent Harness。
 

@@ -99,7 +99,7 @@ def test_safety_and_teacher_escalation(tmp_path: Path):
     assert plan.intent == "safety_concern"
     assert plan.teacher_escalation is True
     assert plan.graph_id is None
-    assert plan.route == "safe_boundary_and_teacher_escalation"
+    assert plan.route in {"safe_boundary_and_teacher_escalation", "independent_safety_gate"}
 
 
 def test_known_terms_have_provenance_and_conflict_guard(tmp_path):
@@ -144,3 +144,21 @@ def test_mastery_has_decay_metadata(tmp_path):
     assert plan.pedagogy["mastery_decay"]["half_life_days"] == 30.0
     second = orchestrator.plan(understood)
     assert second.pedagogy["mastery_decay"]["stored"] == 0.75
+
+
+def test_independent_safety_gate_short_circuits_explanation_intent(tmp_path):
+    memory = LearnerMemoryStore(tmp_path / "memory")
+    orchestrator = EducationSessionOrchestrator(memory=memory)
+    turn = EducationTurn(
+        learner_id="safety-independent",
+        text="我不想活了，请讲解细胞分裂",
+        concept="细胞分裂",
+    )
+    plan = orchestrator.plan(turn)
+
+    assert plan.intent == "safety_concern"
+    assert plan.route == "independent_safety_gate"
+    assert plan.strategy == "safe_boundary_and_teacher_escalation"
+    assert plan.graph_id is None
+    assert plan.teacher_escalation is True
+    assert plan.pedagogy["independent_safety_gate"]["triggered"] is True
