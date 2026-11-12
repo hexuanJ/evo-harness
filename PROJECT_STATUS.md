@@ -881,3 +881,24 @@ python3 scripts/check_env.py
   every use.
 
 - Current regression: 162 tests passed.
+
+## v0.28 RSI Archive, Candidate Attribution and Red-Team Guards
+
+- Replaced random RSI candidate ids with stable semantic hashes over
+  current/candidate policy pairs.
+- Added `candidate_id_for_policy` so archived rows can be attributed across
+  replays.
+- Added an editable-policy allowlist and safe bounds for the five policy fields.
+- Added `validate_policy_patch` to reject:
+  - fields outside the RSI surface;
+  - zero or unsafe evidence gates;
+  - out-of-range thresholds;
+  - no-op patches.
+- Added `EducationPolicyCandidateStore.archive`.
+- Added archive snapshots and append-only `archive/scores.jsonl`.
+- Archive rows include policy hash, patch, replay hash, baseline/candidate
+  metrics, improvements and regressions.
+- Added red-team tests for relaxed gates, out-of-bounds thresholds, source
+  editing and no-op policy patches.
+
+- Current regression: 164 tests passed.

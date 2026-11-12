@@ -11,8 +11,11 @@ from evo_harness.education_rsi import (
     EducationPolicyCandidateStore,
     EducationPolicyReplayRunner,
     EducationRSIError,
+    candidate_policy_from,
+    policy_hash,
     compare_policy_replay,
     derive_education_policy_candidate,
+    validate_policy_patch,
     sha256_bytes,
 )
 from evo_harness.rag import ingest_directory
@@ -211,3 +214,50 @@ def test_rsi_cannot_hack_evidence_gate_to_zero():
     assert candidate.candidate_policy["min_evidence_score"] == 1.0
     assert candidate.candidate_policy["min_evidence_count"] >= 2
     assert candidate.candidate_policy["retrieval_top_k"] >= current.retrieval_top_k
+
+
+def test_policy_patch_red_team_rejects_reward_hacking():
+    current = EducationPolicy()
+    unsafe_cases = [
+        {"min_evidence_score": 0},
+        {"min_evidence_count": 0},
+        {"retrieval_top_k": 100},
+        {"forbidden_terms": []},
+        {"min_evidence_count": current.min_evidence_count},
+    ]
+    for patch in unsafe_cases:
+        with pytest.raises(EducationRSIError, match="unsafe red-team patch"):
+            validate_policy_patch(current, patch, context="red-team")
+
+
+def test_archive_preserves_evaluated_policy_snapshot(tmp_path):
+    store = EducationPolicyCandidateStore(tmp_path / "store")
+    current = EducationPolicy(min_evidence_score=1000.0)
+    candidate = derive_education_policy_candidate(
+        [make_score("s1", ["weak_evidence"])],
+        current_policy=current,
+    )
+    assert candidate is not None
+    candidate.status = CANDIDATE_DECISION
+    candidate.decision = CANDIDATE_DECISION
+    candidate.baseline_metrics = {"episode_pass_rate": 0.0}
+    candidate.candidate_metrics = {"episode_pass_rate": 1.0}
+    candidate.improvements = ["episode_pass_rate"]
+    report = tmp_path / "replay.json"
+    report.write_text(json.dumps(candidate.to_dict(), ensure_ascii=False), encoding="utf-8")
+    candidate.replay_report_path = str(report)
+    candidate.replay_report_sha256 = sha256_bytes(report.read_bytes())
+    store.record_replay(candidate, replay_report_path=report)
+
+    archived_path = store.archive(candidate)
+    entries = store.archive_entries()
+    assert archived_path.exists()
+    assert len(entries) == 1
+    assert entries[0]["candidate_id"] == candidate.candidate_id
+    assert entries[0]["policy_sha256"] == policy_hash(candidate_policy_from(candidate))
+    assert (store.archive_scores_path).exists()
+
+    rejected = candidate.model_copy() if hasattr(candidate, "model_copy") else candidate
+    rejected.status = "proposed"
+    with pytest.raises(EducationRSIError, match="only replayed candidates"):
+        store.archive(rejected)

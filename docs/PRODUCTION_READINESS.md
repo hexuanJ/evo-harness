@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.27 result: **162 passed**.
+v0.28 result: **164 passed**.
 
 Additional real-model regression after the changes:
 
@@ -109,6 +109,8 @@ Additional real-model regression after the changes:
 | Memory governance | term provenance/trust/status, conflict supersession, mastery last-confirmed time and 30-day decay |
 | RSI promotion decision | two-dimensional matrix; partial quality improvement accepted only without case-level regression |
 | Real routing promotion | concise-temp0 promoted after human review; quality 3/3 equal; tokens 8,740 -> 8,507; duration 12.1235 -> 11.6623s |
+| RSI archive | evaluated policy snapshots plus append-only scores lineage |
+| RSI red-team guards | non-editable fields, zero/min evidence gate, unsafe bounds and no-op patches rejected |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly

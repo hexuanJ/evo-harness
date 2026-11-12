@@ -1,4 +1,4 @@
-# EvoHarness v0.27
+# EvoHarness v0.28
 
 一个最小、可审计、可扩展的 Agent Harness。
 
@@ -239,6 +239,23 @@ evo-harness education-rsi approve <candidate_id> \
 ```
 
 candidate 只允许小范围调整教学阈值，例如 retrieval top-k、最低证据数、低掌握度阈值和最大提示深度。系统会在同一批教育 episode 下重放 baseline / candidate，任何 episode pass rate、route accuracy、evidence sufficiency、retrieval recall 等指标回退都会拒绝。通过重放的候选也仍需人工审批，再写入带哈希校验的 active policy pointer。
+
+## v0.28 RSI Archive、红队策略补丁与候选归因
+
+RSI 候选从随机 UUID 改为基于 current/candidate policy 语义哈希的稳定 ID，
+便于跨 replay、审计和归档比较。新增：
+
+1. **Editable policy surface 白名单**：只允许 retrieval_top_k、
+   min_evidence_count、min_evidence_score、low_mastery、max_hint_depth。
+2. **Safe bounds**：例如 `min_evidence_score >= 1.0`，防止 RSI 把证据闸归零；
+   `min_evidence_count >= 1`，防止任何内容都视为证据充分。
+3. **No-op patch 拒绝**：不改值的候选直接拒绝。
+4. **Policy archive**：每个已 replay 候选保存完整 policy / patch / baseline /
+   candidate metrics / improvements / regressions / replay hash；同时追加
+   `archive/scores.jsonl`，形成策略演进谱系。
+5. **三个红队样例全部可拒**：放宽证据闸、越界阈值、编辑 policy surface 之外字段。
+
+当前 164 项测试通过。
 
 ## v0.27 RSI 晋升决策修复与真实路由晋升
 

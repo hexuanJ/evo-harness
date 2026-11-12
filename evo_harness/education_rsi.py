@@ -32,6 +32,20 @@ from .promotion import sha256_bytes
 CANDIDATE_DECISION = "candidate_for_human_review"
 REJECTED_DECISION = "rejected_replay_regression"
 TIE_DECISION = "tie_no_promotion"
+EDITABLE_POLICY_FIELDS = {
+    "retrieval_top_k",
+    "min_evidence_count",
+    "min_evidence_score",
+    "low_mastery",
+    "max_hint_depth",
+}
+POLICY_PATCH_BOUNDS = {
+    "retrieval_top_k": (1, 10),
+    "min_evidence_count": (1, 5),
+    "min_evidence_score": (1.0, 2.0),
+    "low_mastery": (0.10, 0.70),
+    "max_hint_depth": (1, 4),
+}
 
 
 def policy_hash(policy: EducationPolicy) -> str:
@@ -43,6 +57,53 @@ def policy_hash(policy: EducationPolicy) -> str:
         separators=(",", ":"),
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def candidate_id_for_policy(
+    current_policy: EducationPolicy,
+    candidate_policy: EducationPolicy,
+) -> str:
+    """Stable identity so archive rows can be compared across replays."""
+
+    payload = {
+        "current": policy_hash(current_policy),
+        "candidate": policy_hash(candidate_policy),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
+def validate_policy_patch(
+    current_policy: EducationPolicy,
+    patch: dict[str, Any],
+    *,
+    context: str = "candidate",
+) -> None:
+    """Reject reward-hacking or source-editing policy patches before replay."""
+
+    errors: list[str] = []
+    for key in patch:
+        if key not in EDITABLE_POLICY_FIELDS:
+            errors.append(f"{key}: field is outside the editable policy surface")
+            continue
+        low, high = POLICY_PATCH_BOUNDS[key]
+        try:
+            value = float(patch[key])
+        except (TypeError, ValueError):
+            errors.append(f"{key}: value is not numeric")
+            continue
+        if not low <= value <= high:
+            errors.append(f"{key}: {value} outside safe bounds [{low}, {high}]")
+    unchanged = [
+        key for key in patch
+        if patch.get(key) == getattr(current_policy, key, object())
+    ]
+    if unchanged:
+        errors.append("no-op changes: " + ", ".join(sorted(unchanged)))
+    if errors:
+        raise EducationRSIError(f"unsafe {context} patch: " + "; ".join(errors))
 
 
 def derive_education_policy_candidate(
@@ -117,6 +178,8 @@ def derive_education_policy_candidate(
             **patch,
         }
     )
+    validate_policy_patch(current_policy, patch)
+    candidate_id = candidate_id_for_policy(current_policy, candidate_policy)
     changes = {
         key: {
             "old": getattr(current_policy, key),
@@ -125,7 +188,7 @@ def derive_education_policy_candidate(
         for key in patch
     }
     return EducationPolicyCandidate(
-        candidate_id=uuid.uuid4().hex,
+        candidate_id=candidate_id,
         created_at=time.time(),
         source_label=source_label,
         source_score_ids=score_ids,
@@ -200,6 +263,14 @@ class EducationPolicyCandidateStore:
     @property
     def active_policy_path(self) -> Path:
         return self.root / "active_policy.json"
+
+    @property
+    def archive_dir(self) -> Path:
+        return self.root / "archive"
+
+    @property
+    def archive_scores_path(self) -> Path:
+        return self.archive_dir / "scores.jsonl"
 
     def propose(self, candidate: EducationPolicyCandidate) -> EducationPolicyCandidate:
         with self.proposals_path.open("a", encoding="utf-8") as handle:
@@ -322,6 +393,62 @@ class EducationPolicyCandidateStore:
         else:
             raise EducationRSIError("active education replay report is missing")
         return policy
+
+    def archive(
+        self,
+        candidate: EducationPolicyCandidate,
+    ) -> Path:
+        """Preserve an evaluated policy as part of the evolution archive."""
+
+        if candidate.status not in {
+            CANDIDATE_DECISION,
+            REJECTED_DECISION,
+            TIE_DECISION,
+        }:
+            raise EducationRSIError(
+                "only replayed candidates can enter the archive"
+            )
+        snapshot = {
+            "candidate_id": candidate.candidate_id,
+            "created_at": candidate.created_at,
+            "status": candidate.status,
+            "decision": candidate.decision,
+            "current_policy": candidate.current_policy,
+            "candidate_policy": candidate.candidate_policy,
+            "patch": candidate.patch,
+            "baseline_metrics": candidate.baseline_metrics,
+            "candidate_metrics": candidate.candidate_metrics,
+            "improvements": candidate.improvements,
+            "regressions": candidate.regressions,
+            "replay_report_path": candidate.replay_report_path,
+            "replay_report_sha256": candidate.replay_report_sha256,
+            "archived_at": time.time(),
+        }
+        candidate_policy = candidate_policy_from(candidate)
+        snapshot["policy_sha256"] = policy_hash(candidate_policy)
+        path = self.archive_dir / f"{candidate.candidate_id}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(path, snapshot)
+        score_row = {
+            "candidate_id": candidate.candidate_id,
+            "policy_sha256": snapshot["policy_sha256"],
+            "status": candidate.status,
+            "baseline_metrics": candidate.baseline_metrics,
+            "candidate_metrics": candidate.candidate_metrics,
+            "improvements": candidate.improvements,
+            "regressions": candidate.regressions,
+            "archived_at": snapshot["archived_at"],
+        }
+        with self.archive_scores_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(score_row, ensure_ascii=False, default=str) + "\n")
+        return path
+
+    def archive_entries(self) -> list[dict[str, Any]]:
+        return [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in sorted(self.archive_dir.glob("*.json"))
+            if path.name != "scores.jsonl"
+        ]
 
 
 PRIMARY_REPLAY_METRICS = (
