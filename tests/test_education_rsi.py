@@ -18,6 +18,9 @@ from evo_harness.education_rsi import (
     derive_education_policy_candidate,
     aggregate_episode_metrics,
     derive_stability_policy_candidate,
+    EducationGraphStabilityReplay,
+    EducationPolicyCandidate,
+    compare_graph_stability_replay,
     validate_policy_patch,
     sha256_bytes,
 )
@@ -108,6 +111,7 @@ def test_derive_candidate_from_unstable_pass_k_report():
         "cases": [
             {
                 "case_id": "edu-bench-explain-states-upper-primary",
+                "graph_id": "edu.rag-explain.graph",
                 "unstable": True,
                 "run_ids": ["run-1", "run-2"],
             }
@@ -139,6 +143,25 @@ def test_derive_candidate_from_unstable_pass_k_report():
     assert candidate.source_flags["missing_required_term_count"] == 1
     assert "三态" in candidate.rationale
     assert validate_policy_patch(EducationPolicy(retrieval_top_k=4), candidate.patch) is None
+
+
+def test_stability_candidate_rejects_graph_without_retrieval_pathway():
+    stability_report = {
+        "unstable_case_count": 1,
+        "cases": [
+            {
+                "case_id": "explain-states",
+                "graph_id": "edu.explain-concept.graph",
+                "unstable": True,
+            }
+        ],
+    }
+    candidate = derive_stability_policy_candidate(
+        stability_report,
+        current_policy=EducationPolicy(),
+        failed_eval_reports=[],
+    )
+    assert candidate is None
 
 
 def test_stability_candidate_requires_unstable_case():
@@ -203,6 +226,84 @@ def test_aggregate_episode_metrics_reports_pass_hat_k():
     assert "episode_unstable_case_count" in improvements
     assert regressions == []
     assert decision == CANDIDATE_DECISION
+
+
+def test_graph_stability_replay_uses_same_graph_surface(tmp_path: Path):
+    current = EducationPolicy(retrieval_top_k=4)
+    candidate_policy = EducationPolicy(retrieval_top_k=6)
+    candidate = EducationPolicyCandidate(
+        candidate_id="stable-candidate",
+        created_at=1.0,
+        source_label="test",
+        source_score_ids=[],
+        source_flags={},
+        current_policy=current.to_dict(),
+        candidate_policy=candidate_policy.to_dict(),
+        patch={"retrieval_top_k": 6},
+        changes={"retrieval_top_k": {"old": 4, "new": 6}},
+        rationale="test",
+    )
+    store = EducationPolicyCandidateStore(tmp_path / "store")
+    store.propose(candidate)
+
+    seen_overrides: dict[Path, dict[str, object]] = {}
+
+    class FakeGraphEvalRunner:
+        def __init__(self, reports_dir: Path):
+            self.reports_dir = reports_dir
+
+        async def run_graph(self, graph_id, workspace, inputs_override=None, repeats=1):
+            seen_overrides[self.reports_dir] = inputs_override or {}
+            assert graph_id == "edu.rag-explain.graph"
+            assert repeats == 2
+            is_baseline = self.reports_dir.name == "baseline"
+            return [
+                {
+                    "case_id": "rag-case",
+                    "run_id": self.reports_dir.name + str(index),
+                    "graph_id": graph_id,
+                        "passed": not is_baseline or index == 0,
+                    "passed_checks": 1,
+                    "total_checks": 1,
+                    "duration_seconds": 1.0,
+                    "total_usage": {"total_tokens": 100},
+                    "tool_errors": 0,
+                }
+                for index in range(repeats)
+            ]
+
+    replay = EducationGraphStabilityReplay(
+        candidate=candidate,
+        graph_id="edu.rag-explain.graph",
+        evals_dir=tmp_path / "evals",
+        workspace=tmp_path / "workspace",
+        reports_root=tmp_path / "experiment",
+        graph_runner_builder=lambda workspace: workspace,
+        graph_provider=lambda graph_id: graph_id,
+        repeats=2,
+        store=store,
+        graph_eval_runner_factory=FakeGraphEvalRunner,
+    )
+    result = asyncio.run(replay.run())
+
+    assert result.status == CANDIDATE_DECISION
+    assert "pass_hat_k" in result.improvements
+    assert "unstable_case_count" in result.improvements
+    assert result.regressions == []
+    assert seen_overrides[tmp_path / "experiment" / "baseline"] == {
+        "retrieval_top_k": 4
+    }
+    assert seen_overrides[tmp_path / "experiment" / "candidate"] == {
+        "retrieval_top_k": 6
+    }
+    report = json.loads(
+        (tmp_path / "experiment" / "replay_report.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert report["baseline_stability"]["pass_hat_k"] == 0.0
+    assert report["candidate_stability"]["pass_hat_k"] == 1.0
+    assert store.archive_entries()
 
 
 def test_policy_replay_and_comparison(tmp_path: Path):

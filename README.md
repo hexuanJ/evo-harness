@@ -1,4 +1,20 @@
-# EvoHarness v0.31
+# EvoHarness v0.31.1
+
+## v0.31.1 Stability-driven RSI correction
+
+1. Added a causal-pathway guard: `retrieval_top_k` candidates are only valid on
+   graphs that consume the bounded retrieval input.
+2. `edu.rag-explain.graph` now exposes bounded `retrieval_top_k` (default 3,
+   range 1-10).
+3. Added `EducationGraphStabilityReplay` and
+   `education-rsi replay-stability` to evaluate baseline/candidate on the same
+   graph suite that produced pass^k.
+4. The current full-read explain-graph instability is not eligible for a
+   retrieval patch; no fake candidate is generated.
+5. A RAG graph stability case suite is still required before a real
+   same-surface promotion can run.
+
+Current regression: 171 tests passed.
 
 ## v0.31 Stability-driven RSI
 
@@ -9,8 +25,8 @@
    unstable-case count and stability score.
 3. Added a `education-rsi propose --stability-report` path.
 4. Kept the safety boundary unchanged: RSI can only expand bounded retrieval
-   context and still cannot edit prompts, graphs, rubrics, monitors or
-   verifiers.
+   context on retrieval-consuming graphs and still cannot edit prompts, graphs,
+   rubrics, monitors or verifiers.
 
 Current regression: 169 tests passed.
 

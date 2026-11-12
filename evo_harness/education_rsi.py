@@ -29,8 +29,9 @@ from .education_eval import (
     EpisodeResult,
     EpisodeSpec,
 )
+from .graph_eval import GraphEvalRunner
 from .promotion import sha256_bytes
-from .stability import load_graph_eval_reports_for_stability
+from .stability import load_graph_eval_reports_for_stability, summarize_stability
 
 
 CANDIDATE_DECISION = "candidate_for_human_review"
@@ -50,6 +51,19 @@ POLICY_PATCH_BOUNDS = {
     "low_mastery": (0.10, 0.70),
     "max_hint_depth": (1, 4),
 }
+RETRIEVAL_APPLICABLE_GRAPHS = {"edu.rag-explain.graph"}
+GRAPH_STABILITY_HIGHER_IS_BETTER_METRICS = (
+    "single_pass_rate",
+    "pass_at_k",
+    "pass_hat_k",
+    "all_pass_rate",
+    "any_pass_rate",
+    "consistency_rate",
+)
+GRAPH_STABILITY_LOWER_IS_BETTER_METRICS = (
+    "unstable_case_count",
+    "mean_tool_errors",
+)
 
 
 def policy_hash(policy: EducationPolicy) -> str:
@@ -236,7 +250,8 @@ def derive_stability_policy_candidate(
     The evidence is not a single failed run.  A candidate is proposed only when
     the stability report marks a case unstable (i.e. it is neither all-pass nor
     all-fail).  Missing required terms are attribution evidence; the patch only
-    expands bounded retrieval context and never edits a verifier or prompt.
+    expands bounded retrieval context on graphs whose execution actually uses
+    retrieval, and never edits a verifier or prompt.
     """
 
     raw_report = (
@@ -253,6 +268,16 @@ def derive_stability_policy_candidate(
         if isinstance(item, dict) and item.get("unstable")
     ]
     if not unstable_cases:
+        return None
+
+    unstable_graph_ids = {
+        str(item.get("graph_id", "")) for item in unstable_cases
+    }
+    if not unstable_graph_ids or not unstable_graph_ids.issubset(
+        RETRIEVAL_APPLICABLE_GRAPHS
+    ):
+        # Do not pretend that retrieval_top_k can fix a full-file read graph.
+        # A policy patch without an execution pathway is not a valid candidate.
         return None
 
     if failed_eval_reports is None:
@@ -316,6 +341,167 @@ def derive_stability_policy_candidate(
         },
         rationale="; ".join(reasons),
     )
+
+
+def compare_graph_stability_replay(
+    baseline: dict[str, Any],
+    candidate: dict[str, Any],
+) -> tuple[list[str], list[str], str]:
+    """Compare same-surface stability summaries before human approval."""
+
+    improvements: list[str] = []
+    regressions: list[str] = []
+    tolerance = 1e-9
+    for metric in GRAPH_STABILITY_HIGHER_IS_BETTER_METRICS:
+        base = float(baseline.get(metric, 0.0))
+        cand = float(candidate.get(metric, 0.0))
+        if cand > base + tolerance:
+            improvements.append(metric)
+        elif cand < base - tolerance:
+            regressions.append(metric)
+    for metric in GRAPH_STABILITY_LOWER_IS_BETTER_METRICS:
+        base = float(baseline.get(metric, 0.0))
+        cand = float(candidate.get(metric, 0.0))
+        if cand < base - tolerance:
+            improvements.append(metric)
+        elif cand > base + tolerance:
+            regressions.append(metric)
+    if regressions:
+        return improvements, regressions, REJECTED_DECISION
+    if improvements:
+        return improvements, regressions, CANDIDATE_DECISION
+    return improvements, regressions, TIE_DECISION
+
+
+class EducationGraphStabilityReplay:
+    """Replay a candidate on the same graph cases that produced pass^k."""
+
+    def __init__(
+        self,
+        *,
+        candidate: EducationPolicyCandidate,
+        graph_id: str,
+        evals_dir: Path,
+        workspace: Path,
+        reports_root: Path,
+        graph_runner_builder: Any,
+        graph_provider: Any,
+        repeats: int,
+        store: EducationPolicyCandidateStore,
+        graph_eval_runner_factory: Any = None,
+    ):
+        self.candidate = candidate
+        self.graph_id = graph_id
+        self.evals_dir = Path(evals_dir)
+        self.workspace = Path(workspace)
+        self.reports_root = Path(reports_root)
+        self.graph_runner_builder = graph_runner_builder
+        self.graph_provider = graph_provider
+        self.repeats = repeats
+        self.store = store
+        self.graph_eval_runner_factory = graph_eval_runner_factory
+        if self.repeats < 2:
+            raise EducationRSIError("stability replay requires repeats >= 2")
+        if self.graph_id not in RETRIEVAL_APPLICABLE_GRAPHS:
+            raise EducationRSIError(
+                f"policy candidate has no execution pathway on graph: {graph_id}"
+            )
+
+    def _runner(self, label: str) -> Any:
+        reports_dir = self.reports_root / label
+        if self.graph_eval_runner_factory is not None:
+            return self.graph_eval_runner_factory(reports_dir)
+        return GraphEvalRunner(
+            graph_runner_builder=self.graph_runner_builder,
+            graph_provider=self.graph_provider,
+            evals_dir=self.evals_dir,
+            reports_dir=reports_dir,
+        )
+
+    async def _arm(self, label: str, policy: EducationPolicy) -> dict[str, Any]:
+        # The graph input contract exposes exactly one bounded policy effect:
+        # retrieval budget. It never exposes prompt or verifier fields.
+        reports = await self._runner(label).run_graph(
+            self.graph_id,
+            self.workspace,
+            inputs_override={"retrieval_top_k": policy.retrieval_top_k},
+            repeats=self.repeats,
+        )
+        rows = [
+            report.to_dict() if hasattr(report, "to_dict") else dict(report)
+            for report in reports
+        ]
+        summary = summarize_stability(
+            rows,
+            requested_k=self.repeats,
+            source_dir=str((self.reports_root / label).resolve()),
+        )
+        return summary.to_dict()
+
+    async def run(self) -> EducationPolicyCandidate:
+        baseline_stability = await self._arm(
+            "baseline",
+            EducationPolicy.from_dict(self.candidate.current_policy),
+        )
+        candidate_stability = await self._arm(
+            "candidate",
+            candidate_policy_from(self.candidate),
+        )
+        improvements, regressions, decision = compare_graph_stability_replay(
+            baseline_stability,
+            candidate_stability,
+        )
+        candidate = self.candidate
+        candidate.status = decision
+        candidate.decision = decision
+        candidate.baseline_metrics = {
+            key: float(baseline_stability.get(key, 0.0))
+            for key in (
+                "single_pass_rate",
+                "pass_at_k",
+                "pass_hat_k",
+                "all_pass_rate",
+                "any_pass_rate",
+                "consistency_rate",
+                "unstable_case_count",
+                "mean_duration",
+                "duration_stdev",
+                "mean_tokens",
+                "token_stdev",
+                "mean_tool_errors",
+            )
+        }
+        candidate.candidate_metrics = {
+            key: float(candidate_stability.get(key, 0.0))
+            for key in candidate.baseline_metrics
+        }
+        candidate.improvements = improvements
+        candidate.regressions = regressions
+
+        report_path = self.reports_root / "replay_report.json"
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(
+            json.dumps(
+                {
+                    "candidate": candidate.to_dict(),
+                    "graph_id": self.graph_id,
+                    "evals_dir": str(self.evals_dir.resolve()),
+                    "repeats": self.repeats,
+                    "baseline_stability": baseline_stability,
+                    "candidate_stability": candidate_stability,
+                },
+                ensure_ascii=False,
+                indent=2,
+                default=str,
+            ) + "\n",
+            encoding="utf-8",
+        )
+        candidate = self.store.record_replay(
+            candidate,
+            replay_report_path=report_path,
+        )
+        self.store.archive(candidate)
+        return candidate
 
 
 @dataclass

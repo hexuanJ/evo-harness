@@ -942,3 +942,16 @@ python3 scripts/check_env.py
 
 Boundary: this makes pass^k mechanically optimizable. A real stability-driven
 promotion has not yet been run.
+
+## v0.31.1 Same-surface stability replay and causal guard
+
+- Added an applicability guard so a retrieval budget patch cannot target a
+  graph that does not execute retrieval.
+- Rejected the apparent `explain-states` retrieval candidate as causally
+  invalid; the original proposed candidate must not be promoted.
+- Added bounded `retrieval_top_k` input to `edu.rag-explain.graph`.
+- Added same-surface graph stability replay, stable summary comparison, archive
+  recording and `education-rsi replay-stability`.
+- Boundary: no RAG graph stability suite exists yet, and no same-surface
+  promotion has run.
+- Current regression: 171 tests passed.

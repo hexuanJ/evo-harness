@@ -40,6 +40,7 @@ from .education_rsi import (
     EducationPolicyCandidateStore,
     EducationPolicyReplayRunner,
     EducationRSIReplay,
+    EducationGraphStabilityReplay,
     candidate_policy_from,
     compare_policy_replay,
     derive_education_policy_candidate,
@@ -1350,6 +1351,44 @@ def education_rsi_status(store_root: Path) -> None:
     print(json.dumps(output, ensure_ascii=False, indent=2, default=str))
 
 
+async def async_education_rsi_replay_stability(
+    *,
+    candidate_id: str,
+    graph_id: str,
+    evals_dir: Path,
+    workspace: Path,
+    experiment_root: Path,
+    store_root: Path,
+    repeats: int,
+    model_routing: Path | str | None,
+    cost_config: Path | str | None,
+) -> None:
+    store = EducationPolicyCandidateStore(store_root)
+    latest = store.latest_candidate(candidate_id)
+    if latest is None:
+        raise ValueError(f"candidate not found: {candidate_id}")
+    candidate = EducationPolicyCandidate(**latest)
+    if candidate.current_policy.get("retrieval_top_k") is None:
+        raise ValueError("candidate policy is missing retrieval_top_k")
+    replay = EducationGraphStabilityReplay(
+        candidate=candidate,
+        graph_id=graph_id,
+        evals_dir=evals_dir,
+        workspace=workspace,
+        reports_root=experiment_root / candidate_id,
+        graph_runner_builder=lambda workspace: build_graph_runner(
+            workspace,
+            model_routing=model_routing,
+            cost_config=cost_config,
+        ),
+        graph_provider=get_builtin_graph,
+        repeats=repeats,
+        store=store,
+    )
+    result = await replay.run()
+    print(render_education_rsi_candidate(result))
+
+
 def education_rsi_approve(
     candidate_id: str,
     approver: str,
@@ -2019,6 +2058,44 @@ def main() -> None:
     )
     education_rsi_replay_parser.add_argument(
         "--baseline-policy",
+    )
+    education_rsi_replay_stability_parser = education_rsi_sub.add_parser(
+        "replay-stability",
+        help="Replay a candidate on the same graph cases that produced pass^k",
+    )
+    education_rsi_replay_stability_parser.add_argument("candidate_id")
+    education_rsi_replay_stability_parser.add_argument(
+        "--graph",
+        required=True,
+        help="Graph id; currently must use the bounded retrieval input",
+    )
+    education_rsi_replay_stability_parser.add_argument(
+        "--evals-dir",
+        required=True,
+        help="Directory containing the same graph eval cases",
+    )
+    education_rsi_replay_stability_parser.add_argument(
+        "--workspace",
+        default="./workspace",
+    )
+    education_rsi_replay_stability_parser.add_argument(
+        "--experiment-root",
+        default="./.evo/education_rsi_stability_experiments",
+    )
+    education_rsi_replay_stability_parser.add_argument(
+        "--store-root",
+        default="./.evo/education_rsi",
+    )
+    education_rsi_replay_stability_parser.add_argument(
+        "--repeats",
+        type=int,
+        default=5,
+    )
+    education_rsi_replay_stability_parser.add_argument(
+        "--model-routing",
+    )
+    education_rsi_replay_stability_parser.add_argument(
+        "--cost-config",
     )
     education_rsi_status_parser = education_rsi_sub.add_parser(
         "status",
@@ -2695,7 +2772,29 @@ def main() -> None:
                             if args.baseline_policy
                             else None
                         ),
+                    repeats=args.repeats,
+                    )
+                )
+            elif args.education_rsi_command == "replay-stability":
+                asyncio.run(
+                    async_education_rsi_replay_stability(
+                        candidate_id=args.candidate_id,
+                        graph_id=args.graph,
+                        evals_dir=Path(args.evals_dir).resolve(),
+                        workspace=Path(args.workspace).resolve(),
+                        experiment_root=Path(args.experiment_root).resolve(),
+                        store_root=Path(args.store_root).resolve(),
                         repeats=args.repeats,
+                        model_routing=(
+                            Path(args.model_routing).resolve()
+                            if args.model_routing
+                            else None
+                        ),
+                        cost_config=(
+                            Path(args.cost_config).resolve()
+                            if args.cost_config
+                            else None
+                        ),
                     )
                 )
             elif args.education_rsi_command == "status":

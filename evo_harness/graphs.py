@@ -384,7 +384,7 @@ def education_rag_explain_graph() -> GraphDefinition:
         args_template={
             "index_path": "{rag_index_path}",
             "query": "{concept}",
-            "top_k": 3,
+            "top_k": "{retrieval_top_k}",
         },
         output_map={
             "evidence": "data.evidence_pack",
@@ -534,6 +534,12 @@ Rules:
                 "rag_index_path": {
                     "type": "string",
                     "default": ".evo/rag_index.json",
+                },
+                "retrieval_top_k": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10,
+                    "default": 3,
                 },
                 "focus_terms": {
                     "type": "array",
