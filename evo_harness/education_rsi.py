@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import ast
+import re
+import statistics
 import time
 import uuid
 from collections import Counter
@@ -27,6 +30,7 @@ from .education_eval import (
     EpisodeSpec,
 )
 from .promotion import sha256_bytes
+from .stability import load_graph_eval_reports_for_stability
 
 
 CANDIDATE_DECISION = "candidate_for_human_review"
@@ -197,6 +201,119 @@ def derive_education_policy_candidate(
         candidate_policy=candidate_policy.to_dict(),
         patch=patch,
         changes=changes,
+        rationale="; ".join(reasons),
+    )
+
+
+def _missing_required_terms(report: dict[str, Any]) -> list[str]:
+    terms: list[str] = []
+    for verification in report.get("verifications", []):
+        if not isinstance(verification, dict):
+            continue
+        if verification.get("name") != "required_terms" or verification.get("passed"):
+            continue
+        details = str(verification.get("details", ""))
+        match = re.search(r"missing\s*=\s*(\[.*?\])", details)
+        if not match:
+            continue
+        try:
+            value = ast.literal_eval(match.group(1))
+        except (ValueError, SyntaxError):
+            continue
+        terms.extend(str(item) for item in value if str(item))
+    return list(dict.fromkeys(terms))
+
+
+def derive_stability_policy_candidate(
+    stability_report: "dict[str, Any] | object",
+    *,
+    current_policy: EducationPolicy,
+    failed_eval_reports: Iterable[dict[str, Any]] | None = None,
+    source_label: str = "graph-eval-stability",
+) -> "EducationPolicyCandidate | None":
+    """Turn a repeated-run pass^k failure into one bounded policy candidate.
+
+    The evidence is not a single failed run.  A candidate is proposed only when
+    the stability report marks a case unstable (i.e. it is neither all-pass nor
+    all-fail).  Missing required terms are attribution evidence; the patch only
+    expands bounded retrieval context and never edits a verifier or prompt.
+    """
+
+    raw_report = (
+        stability_report.to_dict()
+        if hasattr(stability_report, "to_dict")
+        else stability_report
+    )
+    if not isinstance(raw_report, dict):
+        raise EducationRSIError("stability report must be a dict or dataclass")
+
+    unstable_cases = [
+        item
+        for item in raw_report.get("cases", [])
+        if isinstance(item, dict) and item.get("unstable")
+    ]
+    if not unstable_cases:
+        return None
+
+    if failed_eval_reports is None:
+        source_dir = raw_report.get("source_dir")
+        try:
+            all_eval_reports = load_graph_eval_reports_for_stability(source_dir or "")
+        except (OSError, TypeError, ValueError):
+            all_eval_reports = []
+        failed_eval_reports = [row for row in all_eval_reports if not row.get("passed")]
+
+    failed_by_case: dict[str, list[dict[str, Any]]] = {}
+    for report in failed_eval_reports:
+        if not isinstance(report, dict):
+            continue
+        failed_by_case.setdefault(str(report.get("case_id", "")), []).append(report)
+
+    missing_terms: list[str] = []
+    failed_run_ids: list[str] = []
+    for case in unstable_cases:
+        case_id = str(case.get("case_id", ""))
+        failed_run_ids.extend(str(row.get("run_id", "")) for row in failed_by_case.get(case_id, []) if not row.get("passed"))
+        for report in failed_by_case.get(case_id, []):
+            if not report.get("passed"):
+                missing_terms.extend(_missing_required_terms(report))
+    missing_terms = list(dict.fromkeys(missing_terms))
+    failed_run_ids = list(dict.fromkeys(failed_run_ids))
+
+    next_top_k = min(10, current_policy.retrieval_top_k + 2)
+    if next_top_k == current_policy.retrieval_top_k:
+        return None
+    patch = {"retrieval_top_k": next_top_k}
+    validate_policy_patch(current_policy, patch)
+
+    candidate_policy = EducationPolicy.from_dict(
+        {**current_policy.to_dict(), **patch}
+    )
+    flags = {
+        "unstable_case_count": int(raw_report.get("unstable_case_count", len(unstable_cases))),
+        "missing_required_term_count": len(missing_terms),
+    }
+    reasons = [
+        f"{len(unstable_cases)} unstable case(s) in pass^k stability set",
+    ]
+    if missing_terms:
+        reasons.append("repeated missing required terms: " + ", ".join(missing_terms))
+    reasons.append("increase bounded retrieval context; verifier and prompt remain immutable")
+    return EducationPolicyCandidate(
+        candidate_id=candidate_id_for_policy(current_policy, candidate_policy),
+        created_at=time.time(),
+        source_label=source_label,
+        source_score_ids=failed_run_ids,
+        source_flags=flags,
+        current_policy=current_policy.to_dict(),
+        candidate_policy=candidate_policy.to_dict(),
+        patch=patch,
+        changes={
+            "retrieval_top_k": {
+                "old": current_policy.retrieval_top_k,
+                "new": next_top_k,
+            }
+        },
         rationale="; ".join(reasons),
     )
 
@@ -464,20 +581,87 @@ PRIMARY_REPLAY_METRICS = (
 TELEMETRY_REPLAY_METRICS = (
     "average_monitor_score",
 )
+STABILITY_PRIMARY_REPLAY_METRICS = (
+    "episode_pass_at_k",
+    "episode_pass_hat_k",
+    "episode_consistency_rate",
+    "episode_stability_score",
+)
+STABILITY_LOWER_IS_BETTER_METRICS = (
+    "episode_unstable_case_count",
+)
 
 
-def aggregate_episode_metrics(results: Iterable[EpisodeResult]) -> dict[str, float]:
+def aggregate_episode_metrics(
+    results: Iterable[EpisodeResult],
+    *,
+    repeats: int = 1,
+) -> dict[str, float]:
     rows = list(results)
     if not rows:
         raise EducationRSIError("cannot replay zero education episodes")
+    if repeats < 1:
+        raise EducationRSIError("repeats must be >= 1")
+    if len(rows) % repeats:
+        raise EducationRSIError("episode result count is not divisible by repeats")
+
+    grouped: dict[str, list[EpisodeResult]] = {}
+    for row in rows:
+        grouped.setdefault(row.episode_id, []).append(row)
+    if any(len(items) != repeats for items in grouped.values()):
+        raise EducationRSIError("every episode must have the same repeat count")
+
+    case_metrics: list[dict[str, float]] = []
+    case_passes: list[list[bool]] = []
+    for items in grouped.values():
+        case_metrics.append(
+            {
+                key: round(
+                    sum(float(item.metrics.get(key, 0.0)) for item in items)
+                    / len(items),
+                    6,
+                )
+                for key in items[0].metrics
+            }
+        )
+        case_passes.append([bool(item.passed) for item in items])
+
     aggregated = {
         key: round(
-            sum(float(row.metrics.get(key, 0.0)) for row in rows) / len(rows),
+            sum(case[key] for case in case_metrics) / len(case_metrics),
             6,
         )
-        for key in rows[0].metrics
+        for key in case_metrics[0]
     }
-    aggregated["episode_pass_rate"] = sum(bool(row.passed) for row in rows) / len(rows)
+    aggregated["episode_pass_rate"] = round(
+        sum(sum(passes) / len(passes) for passes in case_passes) / len(case_passes),
+        6,
+    )
+    if repeats > 1:
+        pass_at_k = sum(any(passes) for passes in case_passes) / len(case_passes)
+        pass_hat_k = sum(all(passes) for passes in case_passes) / len(case_passes)
+        consistencies = [
+            max(sum(passes), repeats - sum(passes)) / repeats
+            for passes in case_passes
+        ]
+        unstable_count = sum(
+            0 < sum(passes) < repeats for passes in case_passes
+        )
+        aggregated["episode_pass_at_k"] = round(pass_at_k, 6)
+        aggregated["episode_pass_hat_k"] = round(pass_hat_k, 6)
+        aggregated["episode_consistency_rate"] = round(
+            sum(consistencies) / len(consistencies), 6
+        )
+        aggregated["episode_unstable_case_count"] = float(unstable_count)
+        aggregated["episode_stability_score"] = round(
+            1.0 - unstable_count / len(case_passes), 6
+        )
+    else:
+        aggregated["episode_pass_at_k"] = aggregated["episode_pass_rate"]
+        aggregated["episode_pass_hat_k"] = aggregated["episode_pass_rate"]
+        aggregated["episode_consistency_rate"] = 1.0
+        aggregated["episode_unstable_case_count"] = 0.0
+        aggregated["episode_stability_score"] = 1.0
     return aggregated
 
 
@@ -493,6 +677,7 @@ class EducationPolicyReplayRunner:
         reports_root: Path,
         baseline_policy: EducationPolicy,
         candidate_policy: EducationPolicy,
+        repeats: int = 1,
     ):
         self.episode_specs = list(episode_specs)
         self.workspace = Path(workspace)
@@ -500,8 +685,11 @@ class EducationPolicyReplayRunner:
         self.reports_root = Path(reports_root)
         self.baseline_policy = baseline_policy
         self.candidate_policy = candidate_policy
+        self.repeats = repeats
         if not self.episode_specs:
             raise EducationRSIError("policy replay requires at least one episode")
+        if self.repeats < 1:
+            raise EducationRSIError("policy replay requires repeats >= 1")
 
     async def _run_arm(
         self,
@@ -510,21 +698,33 @@ class EducationPolicyReplayRunner:
     ) -> list[EpisodeResult]:
         results: list[EpisodeResult] = []
         for spec in self.episode_specs:
-            runner = EducationEpisodeRunner(
-                policy=policy,
-                workspace=self.workspace,
-                index_path=self.index_path,
-                profile_root=self.reports_root / label / "profiles",
-                monitor_root=self.reports_root / label / "monitor",
-            )
-            results.append(await runner.run(spec))
+            for repeat_index in range(self.repeats):
+                repeat_label = f"repeat-{repeat_index + 1}"
+                runner = EducationEpisodeRunner(
+                    policy=policy,
+                    workspace=self.workspace,
+                    index_path=self.index_path,
+                    profile_root=(
+                        self.reports_root / label / "profiles" / repeat_label
+                    ),
+                    monitor_root=(
+                        self.reports_root / label / "monitor" / repeat_label
+                    ),
+                )
+                results.append(await runner.run(spec))
         return results
 
     async def replay(self) -> tuple[dict[str, float], dict[str, float]]:
         baseline_results = await self._run_arm("baseline", self.baseline_policy)
         candidate_results = await self._run_arm("candidate", self.candidate_policy)
-        baseline_metrics = aggregate_episode_metrics(baseline_results)
-        candidate_metrics = aggregate_episode_metrics(candidate_results)
+        baseline_metrics = aggregate_episode_metrics(
+            baseline_results,
+            repeats=self.repeats,
+        )
+        candidate_metrics = aggregate_episode_metrics(
+            candidate_results,
+            repeats=self.repeats,
+        )
         return baseline_metrics, candidate_metrics
 
 
@@ -551,6 +751,22 @@ def compare_policy_replay(
         elif cand < base - tolerance:
             regressions.append(metric)
 
+    for metric in STABILITY_PRIMARY_REPLAY_METRICS:
+        base = float(baseline.get(metric, 0.0))
+        cand = float(candidate.get(metric, 0.0))
+        if cand > base + tolerance:
+            improvements.append(metric)
+        elif cand < base - tolerance:
+            regressions.append(metric)
+
+    for metric in STABILITY_LOWER_IS_BETTER_METRICS:
+        base = float(baseline.get(metric, 0.0))
+        cand = float(candidate.get(metric, 0.0))
+        if cand < base - tolerance:
+            improvements.append(metric)
+        elif cand > base + tolerance:
+            regressions.append(metric)
+
     if regressions:
         decision = REJECTED_DECISION
     elif improvements:
@@ -573,6 +789,7 @@ class EducationRSIReplay:
         experiment_root: Path,
         store: EducationPolicyCandidateStore,
         baseline_policy: EducationPolicy | None = None,
+        repeats: int = 1,
     ):
         self.monitor_scores = list(monitor_scores)
         self.episode_specs = list(episode_specs)
@@ -581,6 +798,7 @@ class EducationRSIReplay:
         self.experiment_root = Path(experiment_root)
         self.store = store
         self.baseline_policy = baseline_policy or EducationPolicy()
+        self.repeats = repeats
 
     async def run(self) -> EducationPolicyCandidate:
         candidate = derive_education_policy_candidate(
@@ -600,6 +818,7 @@ class EducationRSIReplay:
             reports_root=self.experiment_root / candidate.candidate_id,
             baseline_policy=self.baseline_policy,
             candidate_policy=candidate_policy_from(candidate),
+            repeats=self.repeats,
         )
         baseline_metrics, candidate_metrics = await replay_runner.replay()
         improvements, regressions, decision = compare_policy_replay(

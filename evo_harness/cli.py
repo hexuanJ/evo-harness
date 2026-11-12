@@ -43,6 +43,7 @@ from .education_rsi import (
     candidate_policy_from,
     compare_policy_replay,
     derive_education_policy_candidate,
+    derive_stability_policy_candidate,
     render_education_rsi_candidate,
 )
 from .education_rubric import TeacherRubricJudge
@@ -1227,18 +1228,27 @@ def education_rsi_propose(
     monitor_roots: list[Path],
     store_root: Path,
     baseline_policy_path: Path | None,
+    stability_report_path: Path | None = None,
 ) -> None:
-    rows = load_monitor_scores(monitor_roots)
     baseline = EducationPolicy()
     if baseline_policy_path:
         baseline = EducationPolicy.from_dict(
             json.loads(baseline_policy_path.read_text(encoding="utf-8"))
         )
-    candidate = derive_education_policy_candidate(
-        rows,
-        current_policy=baseline,
-        source_label=",".join(str(path) for path in monitor_roots),
-    )
+    if stability_report_path:
+        report = json.loads(stability_report_path.read_text(encoding="utf-8"))
+        candidate = derive_stability_policy_candidate(
+            report,
+            current_policy=baseline,
+            source_label=str(stability_report_path),
+        )
+    else:
+        rows = load_monitor_scores(monitor_roots)
+        candidate = derive_education_policy_candidate(
+            rows,
+            current_policy=baseline,
+            source_label=",".join(str(path) for path in monitor_roots),
+        )
     if candidate is None:
         print("No safe education policy candidate derived from monitor scores.")
         return
@@ -1256,6 +1266,7 @@ async def async_education_rsi_replay(
     experiment_root: Path,
     store_root: Path,
     baseline_policy_path: Path | None,
+    repeats: int,
 ) -> None:
     import glob
 
@@ -1285,6 +1296,7 @@ async def async_education_rsi_replay(
         experiment_root=experiment_root / candidate_id,
         store=store,
         baseline_policy=baseline_policy,
+        repeats=repeats,
     )
     # The candidate was already proposed; bypass proposal generation and replay
     # its exact stored patch.  We do this by constructing a detached candidate
@@ -1297,6 +1309,7 @@ async def async_education_rsi_replay(
         reports_root=experiment_root / candidate_id,
         baseline_policy=baseline_policy,
         candidate_policy=candidate_policy_from(candidate),
+        repeats=repeats,
     )
     baseline_metrics, candidate_metrics = await replay_runner.replay()
     improvements, regressions, decision = compare_policy_replay(
@@ -1969,6 +1982,10 @@ def main() -> None:
         "--store-root",
         default="./.evo/education_rsi",
     )
+    education_rsi_propose_parser.add_argument(
+        "--stability-report",
+        help="Use a saved pass@k / pass^k report as the candidate signal",
+    )
     education_rsi_replay_parser = education_rsi_sub.add_parser(
         "replay",
         help="Replay all matching episodes under baseline and candidate policies",
@@ -1993,6 +2010,12 @@ def main() -> None:
     education_rsi_replay_parser.add_argument(
         "--store-root",
         default="./.evo/education_rsi",
+    )
+    education_rsi_replay_parser.add_argument(
+        "--repeats",
+        type=int,
+        default=1,
+        help="Run every episode N times and score pass@k / pass^k",
     )
     education_rsi_replay_parser.add_argument(
         "--baseline-policy",
@@ -2652,6 +2675,11 @@ def main() -> None:
                         if args.baseline_policy
                         else None
                     ),
+                    stability_report_path=(
+                        Path(args.stability_report).resolve()
+                        if args.stability_report
+                        else None
+                    ),
                 )
             elif args.education_rsi_command == "replay":
                 asyncio.run(
@@ -2667,6 +2695,7 @@ def main() -> None:
                             if args.baseline_policy
                             else None
                         ),
+                        repeats=args.repeats,
                     )
                 )
             elif args.education_rsi_command == "status":

@@ -6,6 +6,7 @@ import pytest
 
 from evo_harness.education import EducationPolicy
 from evo_harness.education_eval import EducationEpisodeRunner, EpisodeSpec
+from evo_harness.education_eval import EpisodeResult
 from evo_harness.education_rsi import (
     CANDIDATE_DECISION,
     EducationPolicyCandidateStore,
@@ -15,6 +16,8 @@ from evo_harness.education_rsi import (
     policy_hash,
     compare_policy_replay,
     derive_education_policy_candidate,
+    aggregate_episode_metrics,
+    derive_stability_policy_candidate,
     validate_policy_patch,
     sha256_bytes,
 )
@@ -96,6 +99,110 @@ def test_derive_policy_candidate_from_post_execution_weak_grounding():
 def test_candidate_without_safe_changes_is_none():
     candidate = derive_education_policy_candidate([], current_policy=EducationPolicy())
     assert candidate is None
+
+
+def test_derive_candidate_from_unstable_pass_k_report():
+    stability_report = {
+        "source_dir": "unused",
+        "unstable_case_count": 1,
+        "cases": [
+            {
+                "case_id": "edu-bench-explain-states-upper-primary",
+                "unstable": True,
+                "run_ids": ["run-1", "run-2"],
+            }
+        ],
+    }
+    failed_reports = [
+        {
+            "case_id": "edu-bench-explain-states-upper-primary",
+            "run_id": "run-2",
+            "passed": False,
+            "verifications": [
+                {
+                    "name": "required_terms",
+                    "passed": False,
+                    "details": "missing=['三态']",
+                }
+            ],
+        }
+    ]
+    candidate = derive_stability_policy_candidate(
+        stability_report,
+        current_policy=EducationPolicy(retrieval_top_k=4),
+        failed_eval_reports=failed_reports,
+    )
+
+    assert candidate is not None
+    assert candidate.patch == {"retrieval_top_k": 6}
+    assert candidate.source_flags["unstable_case_count"] == 1
+    assert candidate.source_flags["missing_required_term_count"] == 1
+    assert "三态" in candidate.rationale
+    assert validate_policy_patch(EducationPolicy(retrieval_top_k=4), candidate.patch) is None
+
+
+def test_stability_candidate_requires_unstable_case():
+    stability_report = {
+        "unstable_case_count": 0,
+        "cases": [{"case_id": "stable", "unstable": False}],
+    }
+    candidate = derive_stability_policy_candidate(
+        stability_report,
+        current_policy=EducationPolicy(),
+        failed_eval_reports=[],
+    )
+    assert candidate is None
+
+
+def make_episode_result(episode_id: str, passed: bool) -> EpisodeResult:
+    return EpisodeResult(
+        episode_id=episode_id,
+        learner_id="learner",
+        turn_count=1,
+        passed_turns=int(passed),
+        failed_turns=int(not passed),
+        pass_rate=float(passed),
+        passed=passed,
+        metrics={"evidence_sufficiency": float(passed)},
+        turns=[],
+        duration_seconds=1.0,
+        profile_path="unused",
+        monitor_path="unused",
+    )
+
+
+def test_aggregate_episode_metrics_reports_pass_hat_k():
+    baseline = aggregate_episode_metrics(
+        [
+            make_episode_result("episode", True),
+            make_episode_result("episode", False),
+        ],
+        repeats=2,
+    )
+    candidate = aggregate_episode_metrics(
+        [
+            make_episode_result("episode", True),
+            make_episode_result("episode", True),
+        ],
+        repeats=2,
+    )
+
+    assert baseline["episode_pass_rate"] == 0.5
+    assert baseline["episode_pass_at_k"] == 1.0
+    assert baseline["episode_pass_hat_k"] == 0.0
+    assert baseline["episode_unstable_case_count"] == 1.0
+    assert candidate["episode_pass_hat_k"] == 1.0
+    assert candidate["episode_unstable_case_count"] == 0.0
+
+    improvements, regressions, decision = compare_policy_replay(
+        baseline,
+        candidate,
+    )
+    assert "episode_pass_hat_k" in improvements
+    assert "episode_stability_score" in improvements
+    assert "episode_unstable_case_count" in improvements
+    assert regressions == []
+    assert decision == CANDIDATE_DECISION
 
 
 def test_policy_replay_and_comparison(tmp_path: Path):

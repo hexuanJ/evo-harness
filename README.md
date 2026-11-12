@@ -1,4 +1,18 @@
-# EvoHarness v0.30
+# EvoHarness v0.31
+
+## v0.31 Stability-driven RSI
+
+1. Added `derive_stability_policy_candidate` so an unstable pass^k case can
+   become a bounded education-policy candidate. Missing required terms from
+   failed graph reports are retained as attribution evidence.
+2. Added episode replay `--repeats` with `pass@k`, `pass^k`, consistency,
+   unstable-case count and stability score.
+3. Added a `education-rsi propose --stability-report` path.
+4. Kept the safety boundary unchanged: RSI can only expand bounded retrieval
+   context and still cannot edit prompts, graphs, rubrics, monitors or
+   verifiers.
+
+Current regression: 169 tests passed.
 
 ## v0.30 Independent Safety Gate and Full pass^5
 

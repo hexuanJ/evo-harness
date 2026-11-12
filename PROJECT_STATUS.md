@@ -927,3 +927,18 @@ python3 scripts/check_env.py
   errors.
 
 - Current regression: 166 tests passed.
+
+## v0.31 Stability-driven RSI
+
+- Added stability-aware candidate generation from a saved graph-eval
+  `pass^k` report.
+- Preserved repeated missing required terms as candidate attribution evidence.
+- The first supported bounded response is to increase `retrieval_top_k` within
+  safe bounds; verifier and prompt editing remain forbidden.
+- Added episode replay `repeats` and first-class `pass@k`, `pass^k`,
+  consistency, unstable-case count and stability score.
+- Added `education-rsi propose --stability-report`.
+- Current regression: 169 tests passed.
+
+Boundary: this makes pass^k mechanically optimizable. A real stability-driven
+promotion has not yet been run.

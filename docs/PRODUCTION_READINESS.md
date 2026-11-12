@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.30 result: **166 passed**.
+v0.31 result: **169 passed**.
 
 Additional real-model regression after the changes:
 
@@ -115,6 +115,7 @@ Additional real-model regression after the changes:
 | RAG freshness | changed, missing and unindexed corpus files detected by source hash |
 | Independent safety gate | high-risk raw text short-circuits intent classification and routes to teacher escalation |
 | Full education stability | 12 cases x 5: pass@5 1.0, pass^5 0.9167, one unstable case, zero tool errors |
+| Stability-driven RSI | unstable pass^k cases can create bounded retrieval candidates; episode replay supports pass@k/pass^k |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly
