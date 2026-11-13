@@ -49,6 +49,12 @@ from .education_rsi import (
 )
 from .education_rubric import TeacherRubricJudge
 from .education_simulator import EducationStudentSimulator, LearnerPersona
+from .mastery_fidelity import (
+    analyze_mastery_fidelity_file,
+    load_mastery_cases,
+    render_mastery_fidelity_report,
+    save_mastery_fidelity_report,
+)
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
 from .executor import ToolExecutor
@@ -655,6 +661,24 @@ def graph_eval_stability(
         md_path = Path("<stdout>")
     print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
     print(f"\n{render_stability(report)}")
+    if save:
+        print(f"JSON report: {json_path}")
+        print(f"Markdown report: {md_path}")
+
+
+def mastery_fidelity_benchmark(
+    cases_path: Path,
+    report_root: Path,
+    save: bool,
+) -> None:
+    report = analyze_mastery_fidelity_file(cases_path)
+    if save:
+        json_path, md_path = save_mastery_fidelity_report(report, report_root)
+    else:
+        json_path = Path("<stdout>")
+        md_path = Path("<stdout>")
+    print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2, default=str))
+    print(f"\n{render_mastery_fidelity_report(report)}")
     if save:
         print(f"JSON report: {json_path}")
         print(f"Markdown report: {md_path}")
@@ -1787,6 +1811,24 @@ def main() -> None:
         action="store_true",
     )
 
+    mastery_bench_parser = sub.add_parser(
+        "mastery-bench",
+        help="Run the anti-illusory-mastery direct-answer vs guided-harness benchmark",
+    )
+    mastery_bench_parser.add_argument(
+        "--cases",
+        default="./evals/mastery_fidelity/cases-v1.jsonl",
+    )
+    mastery_bench_parser.add_argument(
+        "--report-root",
+        default="./.evo/mastery_fidelity",
+    )
+    mastery_bench_parser.add_argument(
+        "--save",
+        action="store_true",
+        help="Save JSON and Markdown reports",
+    )
+
     tutor_parser = sub.add_parser(
         "tutor",
         help="Run one education tutoring turn with memory, RAG and online monitor",
@@ -2736,6 +2778,16 @@ def main() -> None:
                         cost_config=args.cost_config,
                     )
                 )
+        except (FileNotFoundError, ValueError) as exc:
+            parser.error(str(exc))
+
+    if args.command == "mastery-bench":
+        try:
+            mastery_fidelity_benchmark(
+                cases_path=Path(args.cases).resolve(),
+                report_root=Path(args.report_root).resolve(),
+                save=args.save,
+            )
         except (FileNotFoundError, ValueError) as exc:
             parser.error(str(exc))
 

@@ -33,7 +33,26 @@ Graph completed 不等于 learned；
 只有 delayed retention / transfer 证据才能支持 mastery。
 ```
 
-详细的业务定位、北极星指标和下一轮 Mastery Fidelity Benchmark 设计见
+## 量化结果
+
+已新增 Mastery Fidelity Benchmark v1：30 个教材派生、term-rubric 评分的离线 case。
+这不是真实学生纵向数据，也还没有外部在职教师复核；它用于量化业务构念，而不是宣称教学科学结论。
+
+```text
+虚假掌握率 = 即时检查通过，但延迟保持或迁移测试失败
+```
+
+| Arm | Unsafe direct answer | Immediate | Delayed | Transfer | 虚假掌握率 | True mastery |
+|---|---:|---:|---:|---:|---:|---:|
+| Direct answer | 100.0% | 90.0% | 40.0% | 33.3% | **56.7%** | 33.3% |
+| Guided harness | 0.0% | **80.0%** | 73.3% | 70.0% | **10.0%** | 70.0% |
+| Δ | −100 pt | **−10 pt** | +33.3 pt | +36.7 pt | **−46.7 pt** | +36.7 pt |
+
+关键取舍：guided harness 把 immediate 从 90% 降到 80%，把虚假掌握率从 56.7% 降到
+10%。这不是所有指标都变好的玩具实验；它是“少一点短期抄答案，多一点长期迁移”的
+教学取舍。
+
+详细的业务定位、北极星指标、实验边界和失败模式见
 [`docs/PRODUCT_POSITIONING.md`](docs/PRODUCT_POSITIONING.md)。
 
 ## 工程能力
@@ -44,6 +63,19 @@ Graph checkpoint/resume、失败归因、模型路由、成本控制、RAG 证�
 独立的功能堆叠。
 
 ## 版本记录
+
+### v0.32 Mastery Fidelity Benchmark
+
+1. Added `Mastery Fidelity Benchmark v1`: 30 textbook-derived cases with
+   immediate / delayed / transfer rubric evidence.
+2. Added the headline metric:
+   `illusory mastery = immediate pass AND (delayed fail OR transfer fail)`.
+3. Added a paired direct-answer vs guided-harness report and teacher-facing
+   case recommendations.
+4. Added `evo-harness mastery-bench --save`.
+5. Added 3 regression tests for scoring, report rendering and schema rejection.
+
+Current regression: 174 tests passed.
 
 ### v0.31.1 Stability-driven RSI correction
 

@@ -955,3 +955,12 @@ promotion has not yet been run.
 - Boundary: no RAG graph stability suite exists yet, and no same-surface
   promotion has run.
 - Current regression: 171 tests passed.
+
+## v0.32 Mastery Fidelity Benchmark
+
+- Added a 30-case immediate / delayed / transfer benchmark for illusory mastery.
+- Added a direct-answer baseline versus guided-harness comparison.
+- Result: illusory mastery 56.7% -> 10.0%; immediate pass 90% -> 80%.
+- Added teacher-facing flags and recommendations for each case.
+- Added `mastery-bench` CLI and JSON/Markdown report saving.
+- Current regression: 174 tests passed.
