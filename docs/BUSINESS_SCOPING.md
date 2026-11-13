@@ -16,32 +16,39 @@
 
 ## 当前选择：教育场景
 
-选择教育场景作为第一个业务锚点：
+选择教育场景中的一个具体失败模式作为第一个业务锚点：
 
 ```text
-教学材料 -> 概念讲解 / 练习题生成 -> Markdown 输出 -> 老师审核 -> 修订记录
+学生求助 -> AI 直接给答案 -> 学生说“我懂了” -> 误解未解决 -> 延迟/迁移测试失败
 ```
 
-选择理由：
+这叫 **illusory mastery**。它比“生成一段讲解”更危险，因为系统和学生都会误判学习已经发生。
 
-1. 输入可以先用本地 Markdown 教学材料。
-2. 输出容易人工检查。
-3. 不涉及支付、交易、库存、学生 PII。
-4. 可以直接检验 Skill Registry。
-5. 后续可扩展到备课助手、练习生成、作业反馈。
+选择这个窄场景的理由：
+
+1. 有明确输入：学生求助、误解陈述、教材证据、前置概念状态。
+2. 有明确输出：hint、误解诊断、mastery check、delayed/transfer 结果和 teacher case report。
+3. 有可衡量 KPI：unsafe direct-answer leak、bottom-out、misconception recurrence、delayed retention、transfer pass。
+4. 高频：课后自学和作业纠错是高频学习场景。
+5. 出错代价可控：第一阶段不诊断真实学生、不写入教务系统、不采集未成年人 PII。
+6. 现有 harness 能支撑：安全短路、路由、记忆、RAG gate、hard review 和 replay 都已存在。
 
 ## 当前业务闭环
 
 ```text
-workspace/edu/materials
-  -> Skill manifest
-  -> Agent Loop
-  -> fs_read / fs_write
-  -> Markdown 产出
-  -> 老师审核
-  -> 修订记录
-  -> 后续 eval / skill patch
+student request
+  -> safety short-circuit
+  -> prerequisite gate
+  -> misconception-first routing
+  -> hint ladder / grounded teaching
+  -> immediate mastery check
+  -> delayed post-test
+  -> transfer test
+  -> teacher escalation / case report
+  -> benchmark replay / bounded RSI
 ```
+
+产品闭环的详细指标见 `docs/PRODUCT_POSITIONING.md`。
 
 ## 明确不做
 
@@ -49,6 +56,8 @@ workspace/edu/materials
 - 不自动给学生成绩定性。
 - 不写入真实教务系统。
 - 不用一次生成结果承诺教学效果。
+- 不做宠主/学生社区、内容 feed 和社交功能。
+- 不做泛化的课程创作平台。
 
 ## 电商为什么暂缓
 
@@ -64,9 +73,10 @@ workspace/edu/materials
 
 ## 后续教育扩展
 
+这些扩展只有在 Mastery Fidelity Benchmark 证明主闭环后才会做：
+
 | Skill | 输入 | 输出 | KPI |
 |---|---|---|---|
-| 概念讲解 | 教材片段、受众 | 讲解稿 | 老师修改率 |
-| 练习题生成 | 教材片段、题量 | 练习题 | 材料覆盖率 |
-| 作业反馈 | 学生作答、评分标准 | 反馈草稿 | 老师采纳率 |
-| 备课大纲 | 章节、课时、目标 | 教案草稿 | 备课时间节省 |
+| 作业反馈 | 学生作答、评分标准、关联误解 | 反馈草稿 + misconception map | teacher adoption / misconception recurrence |
+| 备课大纲 | 章节、课时、常见误解、前置图 | 教案草稿 + checkpoint 题 | teacher edit distance / prerequisite coverage |
+| 班级学情摘要 | 匿名化 mastery/misconception events | 教师干预清单 | intervention precision / unresolved gap reduction |

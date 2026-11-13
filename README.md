@@ -1,6 +1,51 @@
-# EvoHarness v0.31.1
+# EvoHarness
 
-## v0.31.1 Stability-driven RSI correction
+## 产品定位
+
+EvoHarness 不是“教育 prompt + 通用 Agent demo”。它要解决一个具体教学失败模式：
+
+```text
+学生求助 -> 模型直接给答案 -> 学生说“我懂了” -> 误解没有解决 -> 后续迁移题失败
+```
+
+这叫 **illusory mastery**：学生和系统都以为学会了，但误解仍在。
+
+因此主闭环是：
+
+```text
+学生求助
+  -> 安全短路
+  -> 前置知识门控
+  -> 误解优先路由
+  -> hint ladder，不直接泄答案
+  -> grounded explanation / practice
+  -> immediate mastery check
+  -> delayed post-test
+  -> transfer test
+  -> teacher escalation / case report
+```
+
+核心判断是：
+
+```text
+Graph completed 不等于 learned；
+“我懂了”不等于 learned；
+只有 delayed retention / transfer 证据才能支持 mastery。
+```
+
+详细的业务定位、北极星指标和下一轮 Mastery Fidelity Benchmark 设计见
+[`docs/PRODUCT_POSITIONING.md`](docs/PRODUCT_POSITIONING.md)。
+
+## 工程能力
+
+底层 harness 提供可审计工具执行、workspace 隔离、policy/approval、JSONL trace、
+Graph checkpoint/resume、失败归因、模型路由、成本控制、RAG 证据门控、教育多轮
+状态、安全升级、稳定性评测和受限 RSI。这些机制都服务于上面的教学闭环，而不是
+独立的功能堆叠。
+
+## 版本记录
+
+### v0.31.1 Stability-driven RSI correction
 
 1. Added a causal-pathway guard: `retrieval_top_k` candidates are only valid on
    graphs that consume the bounded retrieval input.

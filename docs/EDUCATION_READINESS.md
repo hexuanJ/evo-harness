@@ -3,14 +3,18 @@
 ## Position
 
 EvoHarness is not a generic chat wrapper with education examples. It is an
-education-specific tutoring control plane:
+education-specific tutoring control plane focused on preventing illusory
+mastery:
 
-- intent routing changes the teaching move;
-- learner state changes future routing;
+- safety can interrupt normal tutoring before teaching continues;
+- hint ladders prevent help requests from becoming direct answers;
+- misconceptions, mastery and prerequisites are explicit learner state;
+- delayed post-tests and transfer tests check learning after “我懂了”;
 - retrieved evidence gates answers;
-- graph artefacts are reviewed after execution;
-- safety can interrupt normal tutoring;
-- mastery, misconceptions and delayed checks are explicit state.
+- graph artefacts are reviewed after execution, but completion is not treated
+  as learning.
+
+See `docs/PRODUCT_POSITIONING.md` for the business loop and north-star metrics.
 
 The honest boundary is also clear: it is a strong offline/offline-simulated
 education agent harness, not yet a school-deployed product with real student
@@ -62,12 +66,15 @@ suite.
 
 ## Remaining education gaps
 
-1. 30-case easy / medium / hard ladder.
-2. Single-variable attribution replays for term contract, count contract and
+1. Mastery Fidelity Benchmark with 30–50 teacher/expert-reviewed cases that
+   separate immediate, delayed and transfer outcomes.
+2. Direct-answer-leak and bottom-out reporting in the primary benchmark.
+3. 30-case easy / medium / hard ladder.
+4. Single-variable attribution replays for term contract, count contract and
    cardinality schema.
-3. Naive ReAct n=30 reliability comparison.
-4. MathTutorBench-style scored cases for all seven tasks.
-5. Real longitudinal learner data.
-6. Curriculum standard mapping.
-7. Run cancellation with side-effect receipts/reversal.
-8. Minor-student data governance.
+5. Naive direct-answer tutor comparison, not only naive ReAct.
+6. MathTutorBench-style scored cases for all seven tasks.
+7. Real longitudinal learner data.
+8. Curriculum standard mapping.
+9. Run cancellation with side-effect receipts/reversal.
+10. Minor-student data governance.
