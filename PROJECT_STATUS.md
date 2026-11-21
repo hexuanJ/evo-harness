@@ -1112,3 +1112,34 @@ neural training, and no HarnessForge reproduction claims.
 Boundary: deterministic capability-contract coverage only.  This is not a live
 model quality claim, official public benchmark claim, real-student claim, policy
 co-evolution claim, neural-training claim, or HarnessForge reproduction claim.
+
+## v0.34.4 Minimal Sufficient Architecture Audit
+
+- Added train-only backward pruning after architecture evolution.
+- A non-baseline capability is removed only when train pass remains `100%`.
+- Holdout is never used to decide a prune; it is evaluated only after pruning
+  decisions complete.
+- Added `minimal_candidate_id`, `minimal_harness`, removed-capability lineage,
+  train/holdout metrics, complexity reduction and prune-check count.
+- Leave-one-out audit checked all 10 evolved capabilities:
+  - removed: `0`;
+  - complexity reduction: `0`;
+  - train pass after pruning: `100%`;
+  - holdout pass after pruning: `100%`.
+- Therefore the current minimal sufficient architecture is:
+  - Planning: `misconception_first`, `task_decomposition`, `delayed_check`,
+    `prerequisite_gate`;
+  - Action: `grounded_evidence`, `hint_ladder`, `schema_preflight`,
+    `loop_guard`;
+  - Memory: `provenance_terms`, `mastery_decay`.
+- It excludes `teacher_case_report`, which is present in the curated
+  `full_architecture` but not required by the current contract suite.
+- Verified `population-size=1` is sufficient with composite branches:
+  - candidate evaluations: `12 -> 4`;
+  - reduction: `66.7%`;
+  - train/holdout pass remains `100% / 100%`.
+- Added 1 test; current regression: 192 passed.
+
+Boundary: deterministic architecture-contract replay only.  No live model claim,
+official public benchmark claim, real-student claim, policy co-evolution claim,
+neural-training claim, or HarnessForge reproduction claim.

@@ -95,6 +95,11 @@ v0.34.3 改进候选生成：在“每个模块一个 bounded patch”之上增�
 source code、rubric 和 evaluator。同一 6 轮预算实际只执行 4 轮就在 train/holdout
 都到 `100%`；说明瓶颈不只是能力缺失，也包括单模块 branch 无法同时补齐联合通路。
 
+v0.34.4 进一步验证：`population-size=1` 就足够，因为 composite branch 每轮占优。
+候选评估次数从 12 降到 4，减少 `66.7%`；train/holdout 仍是 `100% / 100%`。
+另加 train-only backward pruning，10 次 leave-one-out 检查后没有可移除能力，
+说明当前最小充分架构就是 10 个能力；holdout 只在剪枝结束后评估。
+
 详细的业务定位、北极星指标、实验边界和失败模式见
 [`docs/PRODUCT_POSITIONING.md`](docs/PRODUCT_POSITIONING.md)。
 联合演化的完整边界见
@@ -108,6 +113,26 @@ Graph checkpoint/resume、失败归因、模型路由、成本控制、RAG 证�
 独立的功能堆叠。
 
 ## 版本记录
+
+### v0.34.4 Minimal Sufficient Architecture Audit
+
+1. Added train-only backward pruning after evolution.
+2. A capability is removed only if train pass remains `100%`; holdout is scored
+   only after pruning decisions finish.
+3. Added minimal-architecture metrics and audit trail to `harness-evolve`.
+4. Leave-one-out audit checked all 10 evolved capabilities. None could be
+   removed, so the minimal sufficient architecture remains:
+   - Planning: `misconception_first`, `task_decomposition`, `delayed_check`,
+     `prerequisite_gate`;
+   - Action: `grounded_evidence`, `hint_ladder`, `schema_preflight`,
+     `loop_guard`;
+   - Memory: `provenance_terms`, `mastery_decay`.
+5. Verified that `population-size=1` is sufficient with composite branches:
+   4 candidate evaluations instead of 12, a `66.7%` reduction, while preserving
+   train/holdout `100% / 100%`.
+6. Added 1 test; regression: 192 tests passed.
+7. Boundary: deterministic capability-contract replay; no live model claim and no
+   official benchmark claim.
 
 ### v0.34.3 Composite Architecture Branches
 

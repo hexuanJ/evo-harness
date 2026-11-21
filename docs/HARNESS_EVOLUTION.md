@@ -190,6 +190,39 @@ was not only a missing isolated capability, but the absence of a jointly exposed
 Planning / Action / Memory pathway.  It remains deterministic contract replay and
 does not prove live-model improvement.
 
+### Minimal sufficient architecture and branch cost
+
+v0.34.4 adds train-only backward pruning after evolution:
+
+```text
+for each non-baseline capability:
+  remove one capability
+  replay train
+  keep the removal only if train pass stays 1.0
+holdout is evaluated only after pruning decisions
+```
+
+The audit checked 10 capabilities and found 0 removable.  The minimal sufficient
+architecture is therefore the same 10-capability candidate:
+
+| Module | Required capabilities |
+|---|---|
+| Planning | `misconception_first`, `task_decomposition`, `delayed_check`, `prerequisite_gate` |
+| Action | `grounded_evidence`, `hint_ladder`, `schema_preflight`, `loop_guard` |
+| Memory | `provenance_terms`, `mastery_decay` |
+
+It excludes `teacher_case_report`, which appears in the curated full architecture
+but is not required by the current contract suite.
+
+A second cost result is that `population-size=1` is sufficient once composite
+branches exist.  The same four-round lineage needs only 4 candidate evaluations
+rather than 12, reducing branch evaluations by `66.7%` while preserving:
+
+```text
+train pass   = 100.0%
+holdout pass = 100.0%
+```
+
 ### Extended budget result: 10 rounds
 
 With the same branch width, 10 rounds reaches:

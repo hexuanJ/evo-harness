@@ -233,6 +233,10 @@ def test_architecture_only_evolution_learns_on_train_and_generalizes():
         "direct_answer_leak"
     ) in (None, 0)
     assert report.residual_holdout_faults["failed_case_count"] == 0
+    assert report.minimal_train_metrics["pass_rate"] == 1.0
+    assert report.minimal_holdout_metrics["pass_rate"] == 1.0
+    assert report.minimal_complexity_reduction == 0.0
+    assert report.minimal_prune_checks > 0
     composite_entries = [
         row
         for row in report.archive.values()
@@ -276,6 +280,21 @@ def test_composite_proposal_is_bounded_and_removes_unsafe_direct_answer():
     assert metadata["strategy"] == "composite_modules"
     assert metadata["bounded_surface"] is True
     assert len(metadata["patches"]) == 3
+
+
+def test_population_size_one_is_sufficient_for_composite_search():
+    report = analyze_harness_evolution_files(
+        EDUCATION_CASES,
+        CONTRACT_CASES,
+        "./evals/harness_evolution/reference_contract_cases-v2-holdout.jsonl",
+        rounds=6,
+        population_size=1,
+    )
+    assert report.population_size == 1
+    assert report.rounds_executed == 4
+    assert report.final_train_metrics["pass_rate"] == 1.0
+    assert report.final_holdout_metrics["pass_rate"] == 1.0
+    assert report.final_train_metrics["complexity"] == 10.0
     with pytest.raises(HarnessEvolutionError, match="unsupported suite"):
         make_architecture_case(
             {

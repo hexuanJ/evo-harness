@@ -157,6 +157,13 @@ class HarnessEvolutionExperimentReport:
     final_vs_baseline_holdout: dict[str, float] = field(default_factory=dict)
     generalization_gap: dict[str, float] = field(default_factory=dict)
     residual_holdout_faults: dict[str, Any] = field(default_factory=dict)
+    minimal_candidate_id: str = ""
+    minimal_harness: dict[str, Any] = field(default_factory=dict)
+    removed_capabilities: list[dict[str, str]] = field(default_factory=list)
+    minimal_train_metrics: dict[str, float] = field(default_factory=dict)
+    minimal_holdout_metrics: dict[str, float] = field(default_factory=dict)
+    minimal_complexity_reduction: float = 0.0
+    minimal_prune_checks: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -660,6 +667,54 @@ def propose_architecture_candidate(
     return candidate, metadata
 
 
+def prune_to_minimal_sufficient_architecture(
+    final_spec: HarnessSpec,
+    train_cases: Sequence[ArchitectureCase],
+    holdout_cases: Sequence[ArchitectureCase],
+) -> tuple[HarnessSpec, list[dict[str, str]], int]:
+    """Backward-prune non-baseline capabilities using train coverage only.
+
+    A capability is removed only when train pass rate remains 1.0 after removal.
+    Holdout is never consulted while deciding whether to prune.
+    """
+
+    current = final_spec
+    removed: list[dict[str, str]] = []
+    checks = 0
+    changed = True
+    while changed:
+        changed = False
+        for module in ("planning", "action", "memory"):
+            removable = [
+                value
+                for value in getattr(current, module)
+                if value not in {"flat_answer", "direct_answer", "none"}
+            ]
+            for value in removable:
+                candidate_values = [
+                    item for item in getattr(current, module) if item != value
+                ]
+                candidate = make_harness_spec(
+                    **{
+                        **current.to_dict(),
+                        module: candidate_values,
+                    }
+                )
+                checks += 1
+                results = [
+                    score_architecture_case(candidate, case) for case in train_cases
+                ]
+                metrics = architecture_metrics(candidate, train_cases, results)
+                if metrics["pass_rate"] == 1.0:
+                    current = candidate
+                    removed.append({"module": module, "value": value})
+                    changed = True
+                    break
+            if changed:
+                break
+    return current, removed, checks
+
+
 def propose_composite_architecture_candidate(
     current: HarnessSpec,
     cases: Sequence[ArchitectureCase],
@@ -1045,6 +1100,40 @@ def evolve_harness_architecture(
     }
     residual = _residual_candidate_faults(holdout_cases, final_holdout_results)
 
+    minimal_spec, removed_capabilities, prune_checks = prune_to_minimal_sufficient_architecture(
+        current,
+        train_cases,
+        holdout_cases,
+    )
+    minimal_train_results = [
+        score_architecture_case(minimal_spec, case) for case in train_cases
+    ]
+    minimal_holdout_results = [
+        score_architecture_case(minimal_spec, case) for case in holdout_cases
+    ]
+    minimal_train_metrics = architecture_metrics(
+        minimal_spec,
+        train_cases,
+        minimal_train_results,
+    )
+    minimal_holdout_metrics = architecture_metrics(
+        minimal_spec,
+        holdout_cases,
+        minimal_holdout_results,
+    )
+    minimal_id = architecture_id(minimal_spec)
+    if minimal_id not in archive:
+        archive[minimal_id] = {
+            **_candidate_dict(
+                "minimal_sufficient",
+                minimal_spec,
+                "minimal",
+                "backward-pruned with train-only coverage gate",
+            ),
+            "parent_id": current_id,
+            "removed_capabilities": removed_capabilities,
+        }
+
     return HarnessEvolutionExperimentReport(
         rounds_requested=rounds,
         rounds_executed=executed_rounds,
@@ -1063,6 +1152,14 @@ def evolve_harness_architecture(
         final_vs_baseline_holdout=final_vs_baseline_holdout,
         generalization_gap=generalization_gap,
         residual_holdout_faults=residual,
+        minimal_candidate_id=minimal_id,
+        minimal_harness=minimal_spec.to_dict(),
+        removed_capabilities=removed_capabilities,
+        minimal_train_metrics=minimal_train_metrics,
+        minimal_holdout_metrics=minimal_holdout_metrics,
+        minimal_complexity_reduction=final_train_metrics["complexity"]
+        - minimal_train_metrics["complexity"],
+        minimal_prune_checks=prune_checks,
     )
 
 
@@ -1356,6 +1453,16 @@ def render_harness_evolution_report(report: HarnessEvolutionExperimentReport) ->
     residual = report.residual_holdout_faults
     lines.extend(
         [
+            "",
+            "## Minimal sufficient architecture",
+            "",
+            f"- Candidate: `{report.minimal_candidate_id}`",
+            f"- Removed capabilities: `{len(report.removed_capabilities)}`",
+            f"- Complexity reduction: `{report.minimal_complexity_reduction:.0f}`",
+            f"- Train-only prune checks: `{report.minimal_prune_checks}`",
+            f"- Train pass: `{report.minimal_train_metrics.get('pass_rate', 0):.1%}`",
+            f"- Holdout pass: `{report.minimal_holdout_metrics.get('pass_rate', 0):.1%}`",
+            "- Holdout was not consulted during pruning.",
             "",
             "## Residual holdout failures",
             "",
