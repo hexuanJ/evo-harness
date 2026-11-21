@@ -52,8 +52,25 @@ Graph completed 不等于 learned；
 10%。这不是所有指标都变好的玩具实验；它是“少一点短期抄答案，多一点长期迁移”的
 教学取舍。
 
+在同一个 30-case 面上，v0.33 进一步做 HarnessForge 启发的 **harness-policy
+joint evolution** 评测。候选不再是 5 个阈值，而是受限声明式的
+`Planning / Action / Memory + PolicySpec` 配对：
+
+| Pair | Unsafe direct answer | Immediate | Delayed | Transfer | 虚假掌握率 | True mastery |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline direct | 100.0% | 90.0% | 40.0% | 33.3% | **56.7%** | 33.3% |
+| Policy only | 100.0% | 90.0% | 40.0% | 33.3% | **56.7%** | 33.3% |
+| Harness only | 0.0% | 80.0% | 0.0% | 0.0% | **80.0%** | 0.0% |
+| Matched pair | 0.0% | 80.0% | 73.3% | 70.0% | **10.0%** | 70.0% |
+
+这张矩阵说明：只声明延迟/迁移目标、不提供执行通路没有效果；只提供教学机制、
+仍用 immediate-only 目标会把虚假掌握推到 80%；只有 matched pair 才降到 10%。
+它是声明式 term-rubric replay，不是 LoRA/SFT/RL 训练，也不是真实学生纵向数据。
+
 详细的业务定位、北极星指标、实验边界和失败模式见
 [`docs/PRODUCT_POSITIONING.md`](docs/PRODUCT_POSITIONING.md)。
+联合演化的完整边界见
+[`docs/JOINT_EVOLUTION.md`](docs/JOINT_EVOLUTION.md)。
 
 ## 工程能力
 
@@ -63,6 +80,23 @@ Graph checkpoint/resume、失败归因、模型路由、成本控制、RAG 证�
 独立的功能堆叠。
 
 ## 版本记录
+
+### v0.33 Joint Harness-Policy Evolution Benchmark
+
+1. Added a HarnessForge-inspired `JointPair` benchmark:
+   bounded `Planning / Action / Memory` plus `PolicySpec`.
+2. Added baseline / policy-only / harness-only / matched-pair compatibility
+   evaluation on the same 30 mastery-fidelity cases.
+3. Added immutable fault attribution over Action, Planning and Memory.
+4. Added `evo-harness joint-bench --save`.
+5. Added 5 regression tests for compatibility, Pareto selection, fault
+   attribution, bounded-surface rejection and stable pair identity.
+6. Result: matched pair reduces illusory mastery from 56.7% to 10.0%; unmatched
+   policy-only remains 56.7% and unmatched harness-only rises to 80.0%.
+7. Boundary: declarative replay only; no neural policy training and no live
+   production promotion yet.
+
+Current regression: 179 tests passed.
 
 ### v0.32 Mastery Fidelity Benchmark
 
@@ -75,7 +109,7 @@ Graph checkpoint/resume、失败归因、模型路由、成本控制、RAG 证�
 4. Added `evo-harness mastery-bench --save`.
 5. Added 3 regression tests for scoring, report rendering and schema rejection.
 
-Current regression: 174 tests passed.
+Regression at v0.32: 174 tests passed.
 
 ### v0.31.1 Stability-driven RSI correction
 

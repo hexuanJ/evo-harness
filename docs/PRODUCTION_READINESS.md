@@ -61,7 +61,7 @@ source .venv/bin/activate
 pytest -q
 ```
 
-v0.32.0 result: **174 passed**.
+v0.33 result: **179 passed**.
 
 Additional real-model regression after the changes:
 
@@ -118,6 +118,7 @@ Additional real-model regression after the changes:
 | Stability-driven RSI | unstable pass^k cases can create bounded retrieval candidates; episode replay supports pass@k/pass^k |
 | Same-surface RSI replay | graph stability candidates can be replayed on the same graph suite, currently limited to retrieval-consuming graphs |
 | Mastery fidelity benchmark | 30 offline cases; illusory mastery 56.7% direct-answer vs 10.0% guided harness; immediate tradeoff -10 pt |
+| Joint harness-policy benchmark | 30 offline cases; baseline/policy-only 56.7% illusory mastery, harness-only 80.0%, matched pair 10.0%; declarative replay, not neural training |
 
 One quiz graph run initially failed `min_chars` at 348/350. The failure was
 used as an eval-driven prompt regression: the writer prompt now explicitly

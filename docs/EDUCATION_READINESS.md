@@ -78,3 +78,15 @@ suite.
 8. Curriculum standard mapping.
 9. Run cancellation with side-effect receipts/reversal.
 10. Minor-student data governance.
+
+## v0.33 joint pair evidence
+
+The education readiness matrix now has one additional offline probe:
+`joint-bench` evaluates bounded Planning / Action / Memory mechanisms together
+with a learner-state alignment objective. On the same 30 term-rubric cases, the
+matched pair reduces illusory mastery from 56.7% to 10.0%, while policy-only and
+harness-only mismatches remain at 56.7% and 80.0%.
+
+This supports construct validity and compatibility, but the readiness boundary is
+unchanged: it is not a real-student longitudinal result, not external teacher
+review, and not neural policy alignment.

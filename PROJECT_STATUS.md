@@ -964,3 +964,25 @@ promotion has not yet been run.
 - Added teacher-facing flags and recommendations for each case.
 - Added `mastery-bench` CLI and JSON/Markdown report saving.
 - Current regression: 174 tests passed.
+
+## v0.33 Joint Harness-Policy Evolution Benchmark
+
+- Added a HarnessForge-inspired declarative `JointPair` surface:
+  `HarnessSpec(Planning, Action, Memory) + PolicySpec(alignment)`.
+- Added bounded candidate validation for unknown modules, contradictory
+  direct/scaffolded actions, contradictory memory modes and conflicting policy
+  objectives.
+- Added a minimal compatibility matrix on the same 30 mastery-fidelity cases:
+  - baseline direct: illusory mastery 56.7%;
+  - policy-only: 56.7%;
+  - harness-only: 80.0%;
+  - matched pair: 10.0%.
+- Added immutable baseline fault attribution by Action, Planning and Memory.
+- Added stable pair identity, Pareto selection and explicit
+  `neural_policy_alignment=false`.
+- Added `joint-bench` CLI with JSON/Markdown reports.
+- Added 5 tests; current regression: 179 passed.
+
+Boundary: this is an offline term-rubric replay and construct-validity probe. It
+is not LoRA/SFT/RL policy training, not real-student longitudinal evidence, and
+the declarative evolved pair is not yet an approved live tutoring policy.

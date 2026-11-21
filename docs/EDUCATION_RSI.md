@@ -96,3 +96,19 @@ evo-harness tutor turn \
   --use-active-education-policy \
   --education-rsi-root ./.evo/education_rsi
 ```
+
+## Joint pair evolution layer
+
+v0.33 adds a separate declarative benchmark for candidates beyond numeric policy
+thresholds:
+
+```text
+HarnessSpec(Planning, Action, Memory)
++ PolicySpec(learner-state alignment)
+```
+
+The bounded values, compatibility matrix and result are documented in
+[`JOINT_EVOLUTION.md`](JOINT_EVOLUTION.md). This layer is deliberately offline
+and read-only: it evaluates whether a policy objective has an executable harness
+pathway. It does not edit prompts, graph code, tools, rubrics, cases or
+evaluators, and it does not claim neural policy alignment.

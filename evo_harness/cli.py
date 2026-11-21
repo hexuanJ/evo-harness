@@ -55,6 +55,11 @@ from .mastery_fidelity import (
     render_mastery_fidelity_report,
     save_mastery_fidelity_report,
 )
+from .joint_evolution import (
+    analyze_joint_evolution_file,
+    render_joint_evolution_report,
+    save_joint_evolution_report,
+)
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
 from .executor import ToolExecutor
@@ -679,6 +684,24 @@ def mastery_fidelity_benchmark(
         md_path = Path("<stdout>")
     print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2, default=str))
     print(f"\n{render_mastery_fidelity_report(report)}")
+    if save:
+        print(f"JSON report: {json_path}")
+        print(f"Markdown report: {md_path}")
+
+
+def joint_pair_evolution_benchmark(
+    cases_path: Path,
+    report_root: Path,
+    save: bool,
+) -> None:
+    report = analyze_joint_evolution_file(cases_path)
+    if save:
+        json_path, md_path = save_joint_evolution_report(report, report_root)
+    else:
+        json_path = Path("<stdout>")
+        md_path = Path("<stdout>")
+    print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2, default=str))
+    print(f"\n{render_joint_evolution_report(report)}")
     if save:
         print(f"JSON report: {json_path}")
         print(f"Markdown report: {md_path}")
@@ -1829,6 +1852,24 @@ def main() -> None:
         help="Save JSON and Markdown reports",
     )
 
+    joint_bench_parser = sub.add_parser(
+        "joint-bench",
+        help="Evaluate bounded harness-policy pairs for anti-illusory mastery",
+    )
+    joint_bench_parser.add_argument(
+        "--cases",
+        default="./evals/mastery_fidelity/cases-v1.jsonl",
+    )
+    joint_bench_parser.add_argument(
+        "--report-root",
+        default="./.evo/joint_evolution",
+    )
+    joint_bench_parser.add_argument(
+        "--save",
+        action="store_true",
+        help="Save JSON and Markdown reports",
+    )
+
     tutor_parser = sub.add_parser(
         "tutor",
         help="Run one education tutoring turn with memory, RAG and online monitor",
@@ -2784,6 +2825,16 @@ def main() -> None:
     if args.command == "mastery-bench":
         try:
             mastery_fidelity_benchmark(
+                cases_path=Path(args.cases).resolve(),
+                report_root=Path(args.report_root).resolve(),
+                save=args.save,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            parser.error(str(exc))
+
+    if args.command == "joint-bench":
+        try:
+            joint_pair_evolution_benchmark(
                 cases_path=Path(args.cases).resolve(),
                 report_root=Path(args.report_root).resolve(),
                 save=args.save,

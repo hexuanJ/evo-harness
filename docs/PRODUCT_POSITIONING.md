@@ -114,6 +114,25 @@ deliberately gives up 10 immediate points to reduce illusory mastery by 46.7
 points. That is the teaching tradeoff: less answer-copying now, more transfer
 later.
 
+### Compatibility result: harness-policy joint evolution
+
+v0.33 adds a HarnessForge-inspired declarative probe for the same question at
+system level. A candidate is a pair: bounded `Planning / Action / Memory`
+mechanisms plus a bounded learner-state alignment objective. It is not neural
+policy training.
+
+| Pair | Illusory mastery | True mastery | Alignment coverage |
+|---|---:|---:|---:|
+| baseline harness + immediate objective | 56.7% | 33.3% | 100% |
+| baseline harness + retention objective | 56.7% | 33.3% | 0% |
+| evolved harness + immediate objective | 80.0% | 0.0% | 0% |
+| evolved harness + retention objective | **10.0%** | **70.0%** | 100% |
+
+This matrix is the business-level compatibility check: adding a delayed/transfer
+objective alone does nothing; adding teaching mechanisms while still optimizing
+for immediate recall actually makes the measured failure worse. The matched pair
+is required to convert the objective into delayed retention and transfer.
+
 Each case also emits a teacher-facing recommendation, such as:
 
 ```json
@@ -142,7 +161,7 @@ Each case also emits a teacher-facing recommendation, such as:
 | RAG evidence gate + freshness | prevent teaching from stale or ungrounded material |
 | Hard output review | reject structurally complete but pedagogically empty output |
 | Reliability / pass^k | ensure the same teaching loop works repeatedly, not once |
-| Bounded RSI | improve policy only when replay proves no pedagogical regression |
+| Bounded RSI and joint pair replay | improve only when replay proves no pedagogical regression and the policy has an executable harness pathway |
 
 ## Next iteration: external calibration, not another module
 
