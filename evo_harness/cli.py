@@ -599,6 +599,15 @@ async def async_graph_eval_run(
     executor_ablations: set[str] | None = None,
     repeats: int = 1,
 ) -> None:
+    invalid_ablations = set(executor_ablations or {}) - {
+        "schema_validation",
+        "timeout",
+        "retry",
+        "content_guard",
+        "circuit_breaker",
+    }
+    if invalid_ablations:
+        raise ValueError(f"unknown executor ablations: {sorted(invalid_ablations)}")
     if model_routing is None:
         model_routing = active_model_routing_for(
             graph_id,
@@ -616,6 +625,7 @@ async def async_graph_eval_run(
             require_approval=None,
             model_routing=model_routing,
             cost_config=cost_config,
+            executor_ablations=executor_ablations,
         ),
         graph_provider=get_builtin_graph,
         evals_dir=evals_dir,

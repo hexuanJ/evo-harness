@@ -239,6 +239,28 @@ exercise the same bounded capability families, zero generalization gap here is
 expected for contract replay; it still needs a live model benchmark before any
 quality claim.
 
+### Live ablation gate
+
+v0.34.5 fixed a graph-eval CLI bug: `--ablate` was parsed but not forwarded to
+`GraphRunner`.  It is now validated and propagated to `build_graph_runner`.
+
+An 8-case live explain-graph audit compared the full architecture with
+`schema_validation` disabled:
+
+| Arm | Cases passed | Case pass | Hard checks | Result |
+|---|---:|---:|---:|---|
+| full architecture | 8/8 | 100.0% | 120/120 | accepted |
+| schema validation ablated | 7/8 | 87.5% | 127/128 | below gate |
+
+The only ablated failure was `explain-states-upper-primary`; its verifier missed
+one `required_terms` check.  The acceptance threshold for this audit is live
+case pass `>= 95%`; therefore schema validation stays enabled.
+
+This is the missing live check after contract evolution and minimal pruning: the
+capability selected by evolution survives backward pruning and measurably
+supports the known unstable live case.  The sample is n=8, so it is ablation
+evidence rather than a new public-benchmark claim.
+
 ## Boundary
 
 1. This is a deterministic architecture-contract replay, not a live model run.

@@ -1143,3 +1143,27 @@ co-evolution claim, neural-training claim, or HarnessForge reproduction claim.
 Boundary: deterministic architecture-contract replay only.  No live model claim,
 official public benchmark claim, real-student claim, policy co-evolution claim,
 neural-training claim, or HarnessForge reproduction claim.
+
+## v0.34.5 Live Ablation Gate
+
+- Fixed graph eval `--ablate`: the CLI accepted values but did not pass them to
+  `build_graph_runner` / `GraphRunner`.
+- Added strict validation for unknown ablation names.
+- Added `ABLATE` support to `scripts/run_edu_benchmark.sh`.
+- Added 2 tests proving unknown ablations are rejected and valid values reach
+  the runner builder.
+- Ran an 8-case live explain-graph ablation:
+  - full architecture: `8/8` cases and `120/120` hard checks;
+  - schema validation ablated: `7/8` cases and `127/128` hard checks;
+  - failure case: `edu-bench-explain-states-upper-primary`;
+  - failed check: `required_terms`.
+- Used an explicit acceptance gate of live case pass `>= 95%`.  The ablated arm
+  is `87.5%`, so schema validation remains enabled.
+- This connects contract evolution, minimal pruning and live behavior: the
+  evolved capability is not removable because removing it damages the known
+  unstable live case.
+- Added 2 tests; current regression: 194 passed.
+
+Boundary: n=8 live ablation is mechanism evidence, not a new SOTA claim.  The
+education mastery suite remains expert-authored and is not real-student
+evidence.

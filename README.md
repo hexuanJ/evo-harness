@@ -100,6 +100,11 @@ v0.34.4 进一步验证：`population-size=1` 就足够，因为 composite branc
 另加 train-only backward pruning，10 次 leave-one-out 检查后没有可移除能力，
 说明当前最小充分架构就是 10 个能力；holdout 只在剪枝结束后评估。
 
+v0.34.5 修复了 graph eval `--ablate` 参数没有传入 runner 的 bug，并做了 live
+ablation 审计。8 个 explain case 上，full architecture 是 `8/8`、`120/120`；
+关闭 schema validation 后是 `7/8`、`127/128`，唯一失败是原有 unstable case 的
+required term 检查。按 `pass >= 95%` 的验收线，schema validation 必须保留。
+
 详细的业务定位、北极星指标、实验边界和失败模式见
 [`docs/PRODUCT_POSITIONING.md`](docs/PRODUCT_POSITIONING.md)。
 联合演化的完整边界见
@@ -113,6 +118,26 @@ Graph checkpoint/resume、失败归因、模型路由、成本控制、RAG 证�
 独立的功能堆叠。
 
 ## 版本记录
+
+### v0.34.5 Live Ablation Gate
+
+1. Fixed graph eval CLI `--ablate`: values are validated and now actually reach
+   `GraphRunner` through `build_graph_runner`.
+2. Added `ABLATE` support to `scripts/run_edu_benchmark.sh`.
+3. Added 2 tests for ablation validation and propagation.
+4. Ran an 8-case live explain-graph audit:
+   - full architecture: `8/8` cases, `120/120` checks;
+   - schema validation ablated: `7/8` cases, `127/128` checks;
+   - the failed case was `explain-states-upper-primary`, with one
+     `required_terms` failure.
+5. Acceptance threshold for this audit: live pass rate must be at least `95%`.
+   The ablated arm is `87.5%`, so schema validation remains enabled.
+6. This closes the architecture audit loop: composite evolution found the
+   capability, minimal pruning kept it, and live ablation showed that removing
+   it damages the existing unstable case.
+7. Regression: 194 tests passed.
+8. Boundary: live n=8 is ablation evidence, not a new SOTA claim; education
+   mastery data remains expert-authored and not real-student evidence.
 
 ### v0.34.4 Minimal Sufficient Architecture Audit
 
