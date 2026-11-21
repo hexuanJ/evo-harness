@@ -6,15 +6,76 @@ from evo_harness.benchmarks import (
     BenchmarkItem,
     HotpotQABenchmark,
     SQuADBenchmark,
+    compare_benchmark_reports,
     exact_match,
     extract_final_answer,
     normalize_answer,
+    paired_benchmark_stats,
     prepare_hotpot_case,
     prepare_squad_case,
     token_f1,
 )
 from evo_harness.benchmarks import build_hotpot_naive_react_agent
 from evo_harness.loop import AgentRunResult
+
+
+def _benchmark_report(results: list[dict]) -> dict:
+    count = len(results)
+    return {
+        "benchmark_id": "test",
+        "mode": "test",
+        "model": "fake",
+        "results": results,
+        "summary": {
+            "count": count,
+            "em": sum(row["em"] for row in results) / count,
+            "f1": sum(row["f1"] for row in results) / count,
+            "completed_rate": 1.0,
+            "context_read_rate": 1.0,
+            "answer_format_rate": 1.0,
+            "tool_errors": 0,
+            "error_count": 0,
+        },
+    }
+
+
+def test_paired_benchmark_stats_flags_conversion_evidence():
+    baseline = [
+        {"item_id": f"case-{index}", "em": 0.0, "f1": 0.0} for index in range(10)
+    ]
+    treatment = [
+        {"item_id": f"case-{index}", "em": 1.0, "f1": 1.0} for index in range(10)
+    ]
+    stats = paired_benchmark_stats(baseline, treatment)
+    assert stats["paired_sample_count"] == 10
+    assert stats["em_only_treatment"] == 10
+    assert stats["em_only_baseline"] == 0
+    assert stats["mcnemar_sign_test_p_em"] == 2 * 0.5**10
+    assert stats["em_delta_paired"] == 1.0
+    assert stats["f1_delta_paired"] == 1.0
+    assert stats["f1_significance"] == "bootstrap_ci_excludes_zero"
+
+
+def test_compare_report_adds_paired_and_reliability_validity():
+    baseline_results = [
+        {"item_id": "same", "em": 0.0, "f1": 0.2},
+        {"item_id": "baseline-only", "em": 1.0, "f1": 1.0},
+    ]
+    treatment_results = [
+        {"item_id": "same", "em": 1.0, "f1": 0.8},
+        {"item_id": "treatment-only", "em": 1.0, "f1": 1.0},
+    ]
+    comparison = compare_benchmark_reports(
+        _benchmark_report(baseline_results),
+        _benchmark_report(treatment_results),
+    )
+    paired = comparison["paired_validity"]
+    assert paired["valid"] is True
+    assert paired["paired_sample_count"] == 1
+    assert paired["em_only_treatment"] == 1
+    assert paired["mcnemar_sign_test_p_em"] == 1.0
+    assert comparison["delta"]["em"] == 0.5
+    assert comparison["reliability_delta"]["run_errors"] == 0
 
 
 def test_extract_final_answer_prefers_marker():

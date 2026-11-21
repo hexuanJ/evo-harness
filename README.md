@@ -880,6 +880,26 @@ SQuAD v0.6，50 样本：
 | direct | 0.2200 | 0.3246 | 0.9600 |
 | EvoHarness | 0.6600 | 0.8504 | 1.0000 |
 
+### 配对显著性口径
+
+v0.34.1 给 benchmark compare 增加同 item 配对检验：EM 用 exact sign/McNemar
+口径，paired token-F1 delta 用 deterministic bootstrap（seed 42，10,000 次）。
+这不是新的模型结果，而是给既有 report 补上证据强度。
+
+| Comparison | n | EM delta | EM paired p | F1 delta | F1 bootstrap 95% CI | Conclusion |
+|---|---:|---:|---:|---:|---|---|
+| SQuAD direct -> EvoHarness | 50 | +0.4400 | `<0.0001` | +0.5258 | `[+0.4095, +0.6412]` | accuracy lift 可主张 |
+| HotpotQA direct -> EvoHarness | 30 | +0.1000 | `0.25` | +0.1876 | `[+0.0788, +0.3122]` | F1/reliability lift 可主张；EM lift 证据不足 |
+| HotpotQA naive ReAct -> EvoHarness | 10 | +0.0000 | `1.0` | +0.0230 | `[0.0000, +0.0563]` | 不作准确率提升主张 |
+
+HotpotQA 的合理叙事是：同模型条件下 EM 提升未通过配对显著性；但 paired token-F1
+提升、格式合规率和 evidence workflow 是可靠增益。naive ReAct n=10 仍只是 smoke，
+不能支撑 harness 准确率优势。
+
+v0.34 的 harness-only benchmark 是另一类证据：它是 deterministic capability
+contract replay，适合筛“架构是否暴露必要通路”，不能当作模型质量或真实教学效果
+提升。
+
 ## Graphs
 
 v0.5 支持显式业务工作流：

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import math
+import random
 import re
 import string
 import time
@@ -942,7 +944,7 @@ def load_benchmark_report(
     if not root.exists():
         return None
 
-    for path in sorted(root.glob("*.json")):
+    for path in sorted(root.rglob("*.json")):
         try:
             report = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
@@ -958,7 +960,18 @@ def compare_benchmark_reports(
 ) -> dict[str, Any]:
     base_summary = baseline.get("summary", {})
     treat_summary = treatment.get("summary", {})
-    return {
+    base_results = baseline.get("results", [])
+    treat_results = treatment.get("results", [])
+    base_by_id = {row.get("item_id"): row for row in base_results if row.get("item_id")}
+    treat_by_id = {
+        row.get("item_id"): row for row in treat_results if row.get("item_id")
+    }
+    paired_ids = sorted(set(base_by_id).intersection(treat_by_id))
+    paired_stats = paired_benchmark_stats(
+        [base_by_id[item_id] for item_id in paired_ids],
+        [treat_by_id[item_id] for item_id in paired_ids],
+    )
+    comparison = {
         "baseline": {
             "benchmark_id": baseline.get("benchmark_id"),
             "mode": baseline.get("mode"),
@@ -979,6 +992,125 @@ def compare_benchmark_reports(
             "em": treat_summary.get("em", 0) - base_summary.get("em", 0),
             "f1": treat_summary.get("f1", 0) - base_summary.get("f1", 0),
         },
+    }
+    comparison["paired_validity"] = paired_stats
+    comparison["reliability_delta"] = {
+        key: treat_summary.get(key, 0) - base_summary.get(key, 0)
+        for key in (
+            "completed_rate",
+            "context_read_rate",
+            "evidence_select_rate",
+            "answer_format_rate",
+        )
+        if key in base_summary or key in treat_summary
+    }
+    comparison["reliability_delta"]["tool_errors"] = (
+        treat_summary.get("tool_errors", 0) - base_summary.get("tool_errors", 0)
+    )
+    comparison["reliability_delta"]["run_errors"] = (
+        treat_summary.get("error_count", 0) - base_summary.get("error_count", 0)
+    )
+    return comparison
+
+
+def _exact_two_sided_binomial(successes: int, trials: int, probability: float = 0.5) -> float:
+    """Two-sided exact sign-test p-value without requiring scipy."""
+
+    if trials <= 0:
+        return 1.0
+    successes = max(0, min(trials, successes))
+    tail_probability = 0.0
+    if successes <= trials / 2:
+        for value in range(successes + 1):
+            tail_probability += (
+                math.comb(trials, value)
+                * probability**value
+                * (1 - probability) ** (trials - value)
+            )
+    else:
+        for value in range(successes, trials + 1):
+            tail_probability += (
+                math.comb(trials, value)
+                * probability**value
+                * (1 - probability) ** (trials - value)
+            )
+    return min(1.0, tail_probability * 2)
+
+
+def paired_benchmark_stats(
+    baseline_results: list[dict[str, Any]],
+    treatment_results: list[dict[str, Any]],
+    *,
+    seed: int = 42,
+    bootstrap_samples: int = 10_000,
+) -> dict[str, Any]:
+    """Compute paired lift validity for same-item baseline/treatment results."""
+
+    if len(baseline_results) != len(treatment_results):
+        return {
+            "valid": False,
+            "reason": "baseline and treatment result counts differ",
+            "paired_sample_count": 0,
+        }
+    count = len(baseline_results)
+    if count == 0:
+        return {
+            "valid": False,
+            "reason": "no paired samples",
+            "paired_sample_count": 0,
+        }
+
+    treatment_only_correct = sum(
+        1
+        for base, treat in zip(baseline_results, treatment_results)
+        if not base.get("em") and treat.get("em")
+    )
+    baseline_only_correct = sum(
+        1
+        for base, treat in zip(baseline_results, treatment_results)
+        if base.get("em") and not treat.get("em")
+    )
+    f1_deltas = [
+        treat.get("f1", 0) - base.get("f1", 0)
+        for base, treat in zip(baseline_results, treatment_results)
+    ]
+    em_deltas = [
+        int(bool(treat.get("em"))) - int(bool(base.get("em")))
+        for base, treat in zip(baseline_results, treatment_results)
+    ]
+    generator = random.Random(seed)
+    bootstrap_f1_deltas: list[float] = []
+    for _ in range(bootstrap_samples):
+        sample = [
+            f1_deltas[generator.randrange(count)] for _ in range(count)
+        ]
+        bootstrap_f1_deltas.append(sum(sample) / count)
+    bootstrap_f1_deltas.sort()
+    low_index = max(0, int(0.025 * bootstrap_samples))
+    high_index = min(bootstrap_samples - 1, int(0.975 * bootstrap_samples))
+    return {
+        "valid": True,
+        "paired_sample_count": count,
+        "em_only_treatment": treatment_only_correct,
+        "em_only_baseline": baseline_only_correct,
+        "mcnemar_sign_test_p_em": _exact_two_sided_binomial(
+            max(treatment_only_correct, baseline_only_correct),
+            treatment_only_correct + baseline_only_correct,
+        ),
+        "em_delta_paired": sum(em_deltas) / count,
+        "f1_delta_paired": sum(f1_deltas) / count,
+        "f1_delta_bootstrap_ci95": [
+            bootstrap_f1_deltas[low_index],
+            bootstrap_f1_deltas[high_index],
+        ],
+        "bootstrap_samples": bootstrap_samples,
+        "bootstrap_seed": seed,
+        "f1_significance": (
+            "bootstrap_ci_excludes_zero"
+            if bootstrap_f1_deltas[low_index] > 0
+            or bootstrap_f1_deltas[high_index] < 0
+            else "not_significant_at_95"
+        ),
     }
 
 

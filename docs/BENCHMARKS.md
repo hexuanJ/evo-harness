@@ -33,6 +33,48 @@ This is deterministic capability-contract replay, not a live model benchmark and
 not evidence about real learners.  See
 [`HARNESS_EVOLUTION.md`](HARNESS_EVOLUTION.md) for fault attribution and limits.
 
+## Paired significance audit
+
+`benchmark compare` now pairs results by `item_id` and reports whether an
+existing lift is supported.  The implementation uses:
+
+1. an exact two-sided sign/McNemar-style test for EM conversions;
+2. a deterministic paired bootstrap for token-F1 delta (`seed=42`, 10,000
+   samples);
+3. reliability deltas for context read, evidence selection, format validity,
+   tool errors and run errors.
+
+This adds interpretation to existing reports; it does not rerun a model or
+change the original measurements.
+
+### Existing paired results
+
+| Comparison | n | EM delta | EM paired p | F1 delta | F1 bootstrap CI95 | Valid claim |
+|---|---:|---:|---:|---:|---|---|
+| SQuAD direct -> agent | 50 | +0.4400 | `2.98e-6` | +0.5258 | `[+0.4095, +0.6412]` | accuracy and grounded-F1 lift are supported |
+| HotpotQA direct -> agent | 30 | +0.1000 | `0.25` | +0.1876 | `[+0.0788, +0.3122]` | F1 lift and reliability are supported; EM lift is not |
+| HotpotQA naive ReAct -> agent | 10 | 0.0000 | `1.0` | +0.0230 | `[0.0000, +0.0563]` | no accuracy claim; smoke only |
+
+Commands:
+
+```bash
+evo-harness benchmark compare \
+  b4d0fb122036471d894ef7cc60624475 \
+  6b17e6773a524c38a934fa7b95556c7f \
+  --reports-dir .evo/benchmarks/squad
+
+evo-harness benchmark compare \
+  1dcb7664e0d74fa1948d446100ebf369 \
+  ae7c89d3264e495f923fec07b7335468
+
+evo-harness benchmark compare \
+  afc20814eaf747b288f5399b8727fa57 \
+  3d3cdf2aeead4dc5be8c1dada3601567
+```
+
+The naive ReAct comparison uses recursive report lookup.  Its sample size is 10;
+therefore the result is directional smoke, not production evidence.
+
 ## 1. 目标
 
 Benchmark 不是为了“看起来能跑”，而是为了回答三个问题：

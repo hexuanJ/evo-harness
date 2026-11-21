@@ -1018,3 +1018,28 @@ Boundary: deterministic capability-contract replay only. It is not a live model
 benchmark, not official public benchmarks, not real-student longitudinal
 evidence, not HarnessForge reproduction, and the selected declarative candidate
 is not yet an approved live tutoring graph configuration.
+
+## v0.34.1 Benchmark Lift Validity Audit
+
+- Added paired benchmark comparison by `item_id` instead of only comparing
+  aggregate means.
+- Added an exact two-sided sign/McNemar-style test for paired EM conversions.
+- Added deterministic paired bootstrap for token-F1 delta using seed 42 and
+  10,000 samples.
+- Added reliability deltas for context read, evidence selection, format
+  validity, tool errors and run errors.
+- Made benchmark report lookup recursive so historical subdirectory reports can
+  be compared without copying files.
+- Audited existing measurements:
+  - SQuAD direct -> agent, n=50: EM +0.44 (`p=2.98e-6`), F1 +0.5258,
+    bootstrap CI95 `[+0.4095, +0.6412]`; accuracy lift is supported.
+  - HotpotQA direct -> agent, n=30: EM +0.10 (`p=0.25`), F1 +0.1876,
+    bootstrap CI95 `[+0.0788, +0.3122]`; F1/reliability lift is supported, but
+    the EM lift is not statistically supported.
+  - HotpotQA naive ReAct -> agent, n=10: EM unchanged, F1 +0.0230; this remains
+    smoke only and must not be used to claim accuracy improvement.
+- Added 2 tests; current regression: 188 passed.
+
+Boundary: statistical audit does not turn the deterministic harness-only
+benchmark into a live model benchmark, and it does not make HotpotQA n=10
+naive-ReAct evidence production-grade.
