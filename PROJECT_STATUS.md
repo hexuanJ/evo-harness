@@ -986,3 +986,35 @@ promotion has not yet been run.
 Boundary: this is an offline term-rubric replay and construct-validity probe. It
 is not LoRA/SFT/RL policy training, not real-student longitudinal evidence, and
 the declarative evolved pair is not yet an approved live tutoring policy.
+
+## v0.34 Harness-Only Architecture Evolution
+
+- Narrowed the RSI mainline to bounded `Planning / Action / Memory` candidates.
+  The mainline is architecture evolution, not policy co-evolution and not neural
+  training.
+- Kept the 30 education mastery cases as the primary suite.
+- Added 18 immutable reference-inspired contract probes:
+  - 6 `toolhop_like`;
+  - 6 `api_bank_like`;
+  - 6 `searchqa_like`.
+- Explicitly labeled the probes as local failure-mode contract checks, not
+  official ToolHop/API-Bank/SearchQA dataset runs.
+- Added deterministic scoring per education suite, reference suite and total.
+- Added baseline fault attribution across direct-answer leak, misconception
+  targeting, delayed/transfer gaps, schema errors, repeated actions, parameter
+  drift and path-state loss.
+- Added a single fault-guided bounded patch proposal with stable candidate id;
+  teaching-action insertion removes unsafe direct answer and concrete memory
+  insertion removes `none`.
+- Added `harness-bench` CLI and JSON/Markdown report saving.
+- Result on 48 cases:
+  - baseline direct: 0%;
+  - reliability guard: 25%;
+  - education scaffold: 62.5%;
+  - full architecture: 100%.
+- Added 7 tests; current regression: 186 passed.
+
+Boundary: deterministic capability-contract replay only. It is not a live model
+benchmark, not official public benchmarks, not real-student longitudinal
+evidence, not HarnessForge reproduction, and the selected declarative candidate
+is not yet an approved live tutoring graph configuration.

@@ -67,6 +67,23 @@ joint evolution** 评测。候选不再是 5 个阈值，而是受限声明式�
 仍用 immediate-only 目标会把虚假掌握推到 80%；只有 matched pair 才降到 10%。
 它是声明式 term-rubric replay，不是 LoRA/SFT/RL 训练，也不是真实学生纵向数据。
 
+v0.34 收窄 RSI 主线：不做 policy 协同演化，而是复刻 HarnessForge 中最有工程价值
+的 **bounded harness architecture** 思想。候选面只有 `Planning / Action / Memory`，
+在 30 个教育 case + 18 个 reference-inspired 通用契约 probe 上做确定性 replay。
+这里 probes 参考的是 multi-hop tool / API / retrieval 的失败模式，不是官方
+ToolHop、API-Bank 或 SearchQA 数据集。
+
+| Architecture candidate | Total pass | Education | Reference probes | Unsafe direct |
+|---|---:|---:|---:|---:|
+| Baseline direct | 0.0% | 0.0% | 0.0% | 100.0% |
+| Reliability guard | 25.0% | 0.0% | 66.7% | 0.0% |
+| Education scaffold | 62.5% | **100.0%** | 0.0% | 0.0% |
+| Full architecture | **100.0%** | **100.0%** | **100.0%** | 0.0% |
+
+这说明两类机制有明确分工：generic reliability 层解决工具/检索契约，education
+scaffold 解决误解、保持和迁移；RSI 最终应选择同时覆盖两者的架构，而不是笼统地
+“加模块”。完整边界见 [`docs/HARNESS_EVOLUTION.md`](docs/HARNESS_EVOLUTION.md)。
+
 详细的业务定位、北极星指标、实验边界和失败模式见
 [`docs/PRODUCT_POSITIONING.md`](docs/PRODUCT_POSITIONING.md)。
 联合演化的完整边界见
@@ -80,6 +97,28 @@ Graph checkpoint/resume、失败归因、模型路由、成本控制、RAG 证�
 独立的功能堆叠。
 
 ## 版本记录
+
+### v0.34 Harness-Only Architecture Evolution
+
+1. Made the RSI direction narrower and more auditable: evolve bounded
+   `Planning / Action / Memory`; do not claim policy co-evolution or neural
+   training.
+2. Kept the 30-case education mastery suite as the primary benchmark.
+3. Added 18 immutable reference-inspired contract probes: 6 `toolhop_like`,
+   6 `api_bank_like` and 6 `searchqa_like`.  These are local contract probes,
+   not official public benchmark runs.
+4. Added fault attribution from failed cases to Planning, Action and Memory.
+5. Added a single bounded fault-guided proposal with stable candidate id and
+   contradictory-surface rejection.
+6. Added `evo-harness harness-bench --save`.
+7. Result on 48 cases: baseline 0%, reliability guard 25%, education scaffold
+   62.5%, full architecture 100%; only the full architecture covers both
+   education and reference suites.
+8. Boundary: deterministic contract replay; not a live model benchmark, not
+   official public benchmarks, not real-student evidence, and not HarnessForge
+   reproduction.
+
+Current regression: 186 tests passed.
 
 ### v0.33 Joint Harness-Policy Evolution Benchmark
 

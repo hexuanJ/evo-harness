@@ -35,11 +35,14 @@ PLANNING_VALUES = (
     "misconception_first",
     "prerequisite_gate",
     "delayed_check",
+    "task_decomposition",
 )
 ACTION_VALUES = (
     "direct_answer",
     "grounded_evidence",
     "hint_ladder",
+    "schema_preflight",
+    "loop_guard",
 )
 MEMORY_VALUES = (
     "none",

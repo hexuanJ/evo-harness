@@ -21,8 +21,8 @@ executable through the paired Planning / Action / Memory mechanisms.
 
 | Module | Allowed bounded values |
 |---|---|
-| Planning | `flat_answer`, `misconception_first`, `prerequisite_gate`, `delayed_check` |
-| Action | `direct_answer`, `grounded_evidence`, `hint_ladder` |
+| Planning | `flat_answer`, `misconception_first`, `prerequisite_gate`, `delayed_check`, `task_decomposition` |
+| Action | `direct_answer`, `grounded_evidence`, `hint_ladder`, `schema_preflight`, `loop_guard` |
 | Memory | `none`, `provenance_terms`, `mastery_decay`, `teacher_case_report` |
 | Policy alignment | `immediate_only`, `misconception_aware`, `provenance_aware`, `delayed_transfer` |
 
@@ -30,6 +30,10 @@ Candidate validation rejects unknown mechanisms, contradictory execution paths,
 `none` plus concrete memory modes, and `immediate_only` plus delayed/transfer
 objectives. The benchmark cases, rubrics, evaluator, prompts and source code are
 immutable.
+
+v0.34 shares this bounded surface for the separate harness-only benchmark.  The
+canonical v0.33 compatibility matrix below still uses only the original
+education-only mechanisms and therefore remains unchanged.
 
 ## Minimal compatibility probe
 

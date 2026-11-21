@@ -1,5 +1,38 @@
 # EvoHarness 公开 Benchmark
 
+## 0. Harness-only architecture contract benchmark
+
+v0.34 adds a 48-case deterministic benchmark for bounded RSI architecture
+candidates.  It has two parts:
+
+1. **Education primary:** the existing 30 mastery-fidelity cases.
+2. **Reference-inspired probes:** 18 immutable cases split across
+   `toolhop_like`, `api_bank_like` and `searchqa_like`.
+
+Important boundary: the latter are local contract probes inspired by those
+benchmark families.  They are **not** official ToolHop, API-Bank or SearchQA
+runs.  The command evaluates whether a bounded `Planning / Action / Memory`
+candidate exposes the pathway each case requires.
+
+```bash
+evo-harness harness-bench \
+  --education-cases ./evals/mastery_fidelity/cases-v1.jsonl \
+  --contract-cases ./evals/harness_evolution/reference_contract_cases-v1.jsonl \
+  --report-root ./.evo/harness_architecture \
+  --save
+```
+
+| Candidate | Total pass | Education | Reference probes |
+|---|---:|---:|---:|
+| baseline direct | 0.0% | 0.0% | 0.0% |
+| reliability guard | 25.0% | 0.0% | 66.7% |
+| education scaffold | 62.5% | 100.0% | 0.0% |
+| full architecture | **100.0%** | **100.0%** | **100.0%** |
+
+This is deterministic capability-contract replay, not a live model benchmark and
+not evidence about real learners.  See
+[`HARNESS_EVOLUTION.md`](HARNESS_EVOLUTION.md) for fault attribution and limits.
+
 ## 1. 目标
 
 Benchmark 不是为了“看起来能跑”，而是为了回答三个问题：

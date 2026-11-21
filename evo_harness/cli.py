@@ -60,6 +60,11 @@ from .joint_evolution import (
     render_joint_evolution_report,
     save_joint_evolution_report,
 )
+from .harness_evolution import (
+    analyze_harness_architecture_files,
+    render_harness_architecture_report,
+    save_harness_architecture_report,
+)
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
 from .executor import ToolExecutor
@@ -702,6 +707,28 @@ def joint_pair_evolution_benchmark(
         md_path = Path("<stdout>")
     print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2, default=str))
     print(f"\n{render_joint_evolution_report(report)}")
+    if save:
+        print(f"JSON report: {json_path}")
+        print(f"Markdown report: {md_path}")
+
+
+def harness_architecture_benchmark(
+    education_cases_path: Path,
+    contract_cases_path: Path,
+    report_root: Path,
+    save: bool,
+) -> None:
+    report = analyze_harness_architecture_files(
+        education_cases_path,
+        contract_cases_path,
+    )
+    if save:
+        json_path, md_path = save_harness_architecture_report(report, report_root)
+    else:
+        json_path = Path("<stdout>")
+        md_path = Path("<stdout>")
+    print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2, default=str))
+    print(f"\n{render_harness_architecture_report(report)}")
     if save:
         print(f"JSON report: {json_path}")
         print(f"Markdown report: {md_path}")
@@ -1870,6 +1897,28 @@ def main() -> None:
         help="Save JSON and Markdown reports",
     )
 
+    harness_bench_parser = sub.add_parser(
+        "harness-bench",
+        help="Evaluate bounded Planning/Action/Memory architecture candidates",
+    )
+    harness_bench_parser.add_argument(
+        "--education-cases",
+        default="./evals/mastery_fidelity/cases-v1.jsonl",
+    )
+    harness_bench_parser.add_argument(
+        "--contract-cases",
+        default="./evals/harness_evolution/reference_contract_cases-v1.jsonl",
+    )
+    harness_bench_parser.add_argument(
+        "--report-root",
+        default="./.evo/harness_architecture",
+    )
+    harness_bench_parser.add_argument(
+        "--save",
+        action="store_true",
+        help="Save JSON and Markdown reports",
+    )
+
     tutor_parser = sub.add_parser(
         "tutor",
         help="Run one education tutoring turn with memory, RAG and online monitor",
@@ -2836,6 +2885,17 @@ def main() -> None:
         try:
             joint_pair_evolution_benchmark(
                 cases_path=Path(args.cases).resolve(),
+                report_root=Path(args.report_root).resolve(),
+                save=args.save,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            parser.error(str(exc))
+
+    if args.command == "harness-bench":
+        try:
+            harness_architecture_benchmark(
+                education_cases_path=Path(args.education_cases).resolve(),
+                contract_cases_path=Path(args.contract_cases).resolve(),
                 report_root=Path(args.report_root).resolve(),
                 save=args.save,
             )

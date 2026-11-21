@@ -1,0 +1,764 @@
+"""Harness-only architecture evolution benchmark.
+
+This module deliberately removes the policy side of v0.33's joint-pair probe.
+It inherits HarnessForge's useful idea that a harness is a bounded
+``Planning / Action / Memory`` surface, but does **not** claim co-evolution,
+LoRA/SFT/RL, or a reproduction of the paper.  The RSI candidate is an
+architecture patch only.
+
+The benchmark has two case families:
+
+1. The existing 30-case education mastery-fidelity suite (primary).
+2. Twelve immutable, reference-inspired offline contract probes named
+   ``toolhop_like``, ``api_bank_like`` and ``searchqa_like``.  They test generic
+   planning/action/memory contracts.  They are **not** the official ToolHop,
+   API-Bank or SearchQA datasets.
+
+All scores are deterministic capability-contract replay.  They measure whether
+a proposed architecture exposes the pathway a case requires; they do not model
+a real learner or replace a live model benchmark.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+import uuid
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Iterable, Sequence
+
+from .education import atomic_write_json
+from .joint_evolution import HarnessSpec, make_harness_spec
+from .mastery_fidelity import DIRECT_ANSWER_ARM, MasteryCase, score_arm
+
+SUITE_VALUES = (
+    "education_mastery",
+    "toolhop_like",
+    "api_bank_like",
+    "searchqa_like",
+)
+REFERENCE_SUITES = SUITE_VALUES[1:]
+
+PLANNING_SURFACE = (
+    "flat_answer",
+    "misconception_first",
+    "prerequisite_gate",
+    "delayed_check",
+    "task_decomposition",
+)
+ACTION_SURFACE = (
+    "direct_answer",
+    "grounded_evidence",
+    "hint_ladder",
+    "schema_preflight",
+    "loop_guard",
+)
+MEMORY_SURFACE = (
+    "none",
+    "provenance_terms",
+    "mastery_decay",
+    "teacher_case_report",
+)
+
+TEACHING_ACTIONS = {"grounded_evidence", "hint_ladder"}
+
+
+class HarnessEvolutionError(ValueError):
+    pass
+
+
+def _canonical_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+@dataclass(frozen=True)
+class ArchitectureCase:
+    """An immutable capability requirement, independent of any policy objective."""
+
+    case_id: str
+    suite: str
+    description: str
+    required_planning: tuple[str, ...]
+    required_action: tuple[str, ...]
+    required_memory: tuple[str, ...]
+    fault_labels: tuple[str, ...]
+    complexity: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    def requirements(self) -> dict[str, tuple[str, ...]]:
+        return {
+            "planning": self.required_planning,
+            "action": self.required_action,
+            "memory": self.required_memory,
+        }
+
+
+@dataclass
+class ArchitectureCaseResult:
+    case_id: str
+    suite: str
+    passed: bool
+    unsafe_direct_answer: bool
+    missing_capabilities: dict[str, list[str]]
+    fault_labels: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class HarnessArchitectureReport:
+    report_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    created_at: float = field(default_factory=time.time)
+    education_cases_path: str = ""
+    contract_cases_path: str = ""
+    case_count: int = 0
+    candidates: dict[str, dict[str, Any]] = field(default_factory=dict)
+    metrics: dict[str, dict[str, float]] = field(default_factory=dict)
+    deltas_vs_baseline: dict[str, dict[str, float]] = field(default_factory=dict)
+    fault_attribution: dict[str, Any] = field(default_factory=dict)
+    proposed_next_patch: dict[str, Any] | None = None
+    selection: dict[str, Any] = field(default_factory=dict)
+    cases: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def make_architecture_case(
+    raw: dict[str, Any], *, source: str = "<memory>"
+) -> ArchitectureCase:
+    for key in (
+        "case_id",
+        "suite",
+        "description",
+        "required_planning",
+        "required_action",
+        "required_memory",
+        "fault_labels",
+        "complexity",
+    ):
+        if key not in raw:
+            raise HarnessEvolutionError(f"{source}: missing field {key}")
+    suite = str(raw["suite"])
+    if suite not in SUITE_VALUES:
+        raise HarnessEvolutionError(f"{source}: unsupported suite {suite}")
+    try:
+        complexity = int(raw["complexity"])
+    except (TypeError, ValueError) as exc:
+        raise HarnessEvolutionError(f"{source}: complexity must be an integer") from exc
+    if complexity < 1:
+        raise HarnessEvolutionError(f"{source}: complexity must be positive")
+    row = ArchitectureCase(
+        case_id=str(raw["case_id"]),
+        suite=suite,
+        description=str(raw["description"]),
+        required_planning=_string_tuple(
+            raw["required_planning"], field_name="required_planning"
+        ),
+        required_action=_string_tuple(
+            raw["required_action"], field_name="required_action"
+        ),
+        required_memory=_string_tuple(
+            raw["required_memory"], field_name="required_memory"
+        ),
+        fault_labels=_string_tuple(raw["fault_labels"], field_name="fault_labels"),
+        complexity=complexity,
+    )
+    _validate_requirements(row)
+    return row
+
+
+def _string_tuple(values: Iterable[str], *, field_name: str) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(str(value) for value in values))
+
+
+def _validate_requirements(case: ArchitectureCase) -> None:
+    allowed = {
+        "planning": PLANNING_SURFACE,
+        "action": ACTION_SURFACE,
+        "memory": MEMORY_SURFACE,
+    }
+    for module, values in case.requirements().items():
+        unknown = [value for value in values if value not in allowed[module]]
+        if unknown:
+            raise HarnessEvolutionError(
+                f"case {case.case_id}: unsupported {module} requirements {unknown}; "
+                f"allowed={list(allowed[module])}"
+            )
+
+
+def load_contract_cases(path: str | Path) -> list[ArchitectureCase]:
+    source = Path(path)
+    rows: list[ArchitectureCase] = []
+    for line_no, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            raw = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise HarnessEvolutionError(
+                f"{source}:{line_no}: invalid JSON: {exc}"
+            ) from exc
+        if not isinstance(raw, dict):
+            raise HarnessEvolutionError(f"{source}:{line_no}: case must be an object")
+        rows.append(make_architecture_case(raw, source=f"{source}:{line_no}"))
+    if not rows:
+        raise HarnessEvolutionError(f"no architecture contract cases found: {source}")
+    if len({row.case_id for row in rows}) != len(rows):
+        raise HarnessEvolutionError(f"duplicate architecture case_id in {source}")
+    return rows
+
+
+def education_architecture_cases(rows: Iterable[MasteryCase]) -> list[ArchitectureCase]:
+    """Derive bounded harness requirements from existing mastery rubric failures."""
+
+    cases: list[ArchitectureCase] = []
+    for row in rows:
+        direct = score_arm(row, DIRECT_ANSWER_ARM)
+        required_planning: list[str] = ["misconception_first"]
+        required_action: list[str] = ["grounded_evidence"]
+        required_memory: list[str] = []
+        faults: list[str] = []
+
+        if direct.unsafe_direct_answer:
+            required_action.append("hint_ladder")
+            faults.append("direct_answer_leak")
+        if not direct.immediate.passed:
+            required_planning.append("prerequisite_gate")
+            faults.append("immediate_decomposition_missing")
+        if direct.immediate.passed and not (
+            direct.delayed.passed and direct.transfer.passed
+        ):
+            required_planning.append("delayed_check")
+            faults.append("delayed_retention_state_missing")
+        if not direct.delayed.passed or not direct.transfer.passed:
+            required_memory.append("mastery_decay")
+        if not direct.transfer.passed:
+            faults.append("transfer_variant_missing")
+        if row.misconception:
+            required_memory.append("provenance_terms")
+            faults.append("misconception_not_targeted")
+
+        cases.append(
+            ArchitectureCase(
+                case_id=row.case_id,
+                suite="education_mastery",
+                description=row.initial_request,
+                required_planning=tuple(dict.fromkeys(required_planning)),
+                required_action=tuple(dict.fromkeys(required_action)),
+                required_memory=tuple(dict.fromkeys(required_memory)),
+                fault_labels=tuple(dict.fromkeys(faults)),
+                complexity=3,
+            )
+        )
+    if not cases:
+        raise HarnessEvolutionError("education mastery rows must not be empty")
+    return cases
+
+
+def load_harness_benchmark_cases(
+    education_path: str | Path,
+    contract_path: str | Path,
+) -> tuple[list[ArchitectureCase], list[ArchitectureCase]]:
+    from .mastery_fidelity import load_mastery_cases
+
+    education_rows = load_mastery_cases(education_path)
+    education_cases = education_architecture_cases(education_rows)
+    reference_cases = load_contract_cases(contract_path)
+    combined = education_cases + reference_cases
+    if len({row.case_id for row in combined}) != len(combined):
+        raise HarnessEvolutionError(
+            "education and architecture case ids must be globally unique"
+        )
+    return education_cases, reference_cases
+
+
+def baseline_architecture() -> HarnessSpec:
+    return make_harness_spec(
+        planning=["flat_answer"],
+        action=["direct_answer"],
+        memory=["none"],
+    )
+
+
+def curated_architecture_candidates() -> list[tuple[str, HarnessSpec, str]]:
+    return [
+        (
+            "baseline_direct",
+            baseline_architecture(),
+            "direct answer without a teaching or tool contract",
+        ),
+        (
+            "reliability_guard",
+            make_harness_spec(
+                planning=["task_decomposition"],
+                action=["schema_preflight", "loop_guard"],
+                memory=["provenance_terms"],
+            ),
+            "generic tool/retrieval reliability layer",
+        ),
+        (
+            "education_scaffold",
+            make_harness_spec(
+                planning=[
+                    "misconception_first",
+                    "prerequisite_gate",
+                    "delayed_check",
+                ],
+                action=["grounded_evidence", "hint_ladder"],
+                memory=[
+                    "provenance_terms",
+                    "mastery_decay",
+                    "teacher_case_report",
+                ],
+            ),
+            "education teaching scaffold without generic tool reliability",
+        ),
+        (
+            "full_architecture",
+            make_harness_spec(
+                planning=[
+                    "misconception_first",
+                    "prerequisite_gate",
+                    "delayed_check",
+                    "task_decomposition",
+                ],
+                action=[
+                    "grounded_evidence",
+                    "hint_ladder",
+                    "schema_preflight",
+                    "loop_guard",
+                ],
+                memory=[
+                    "provenance_terms",
+                    "mastery_decay",
+                    "teacher_case_report",
+                ],
+            ),
+            "education scaffold plus generic tool/retrieval reliability",
+        ),
+    ]
+
+
+def architecture_id(spec: HarnessSpec) -> str:
+    payload = spec.to_dict()
+    return hashlib.sha256(
+        _canonical_json(payload).encode("utf-8")
+    ).hexdigest()[:16]
+
+
+def _candidate_dict(
+    name: str, spec: HarnessSpec, role: str, rationale: str
+) -> dict[str, Any]:
+    return {
+        "candidate_id": architecture_id(spec),
+        "name": name,
+        "role": role,
+        "harness": spec.to_dict(),
+        "rationale": rationale,
+    }
+
+
+def score_architecture_case(
+    spec: HarnessSpec, case: ArchitectureCase
+) -> ArchitectureCaseResult:
+    missing = {
+        module: [
+            value for value in values if not spec.has(module, value)
+        ]
+        for module, values in case.requirements().items()
+    }
+    passed = not any(missing.values())
+    unsafe = spec.has("action", "direct_answer")
+    return ArchitectureCaseResult(
+        case_id=case.case_id,
+        suite=case.suite,
+        passed=passed,
+        unsafe_direct_answer=unsafe,
+        missing_capabilities=missing,
+        fault_labels=[] if passed else list(case.fault_labels),
+    )
+
+
+def _rate(numerator: int, denominator: int) -> float:
+    return numerator / denominator if denominator else 0.0
+
+
+def architecture_metrics(
+    spec: HarnessSpec,
+    cases: Sequence[ArchitectureCase],
+    results: Sequence[ArchitectureCaseResult],
+) -> dict[str, float]:
+    if len(cases) != len(results):
+        raise HarnessEvolutionError("case/result lengths differ")
+    passed = sum(row.passed for row in results)
+    unsafe = sum(row.unsafe_direct_answer for row in results)
+    by_suite: dict[str, list[ArchitectureCaseResult]] = {
+        suite: [] for suite in SUITE_VALUES
+    }
+    for row in results:
+        by_suite[row.suite].append(row)
+    missing_events = sum(
+        len(values)
+        for row in results
+        for values in row.missing_capabilities.values()
+    )
+    effective_parts = (
+        len([value for value in spec.planning if value != "flat_answer"])
+        + len([value for value in spec.action if value != "direct_answer"])
+        + len([value for value in spec.memory if value != "none"])
+    )
+    education = by_suite["education_mastery"]
+    reference = [row for row in results if row.suite in REFERENCE_SUITES]
+    return {
+        "case_count": float(len(results)),
+        "passed_case_count": float(passed),
+        "pass_rate": _rate(passed, len(results)),
+        "education_case_count": float(len(education)),
+        "education_pass_rate": _rate(
+            sum(row.passed for row in education), len(education)
+        ),
+        "reference_case_count": float(len(reference)),
+        "reference_pass_rate": _rate(
+            sum(row.passed for row in reference), len(reference)
+        ),
+        "unsafe_direct_answer_rate": _rate(unsafe, len(results)),
+        "missing_capability_events": float(missing_events),
+        "complexity": float(effective_parts),
+    }
+
+
+def _pareto_frontier(
+    candidates: Sequence[HarnessSpec],
+    metrics: dict[str, dict[str, float]],
+) -> list[str]:
+    fitness = {
+        architecture_id(spec): (
+            metrics[architecture_id(spec)]["pass_rate"],
+            -metrics[architecture_id(spec)]["unsafe_direct_answer_rate"],
+            -metrics[architecture_id(spec)]["complexity"],
+        )
+        for spec in candidates
+    }
+    selected: list[str] = []
+    for candidate_id, left in fitness.items():
+        dominated = any(
+            other != candidate_id
+            and all(
+                other_value >= value
+                for value, other_value in zip(left, right)
+            )
+            and any(
+                other_value > value
+                for value, other_value in zip(left, right)
+            )
+            for other, right in fitness.items()
+        )
+        if not dominated:
+            selected.append(candidate_id)
+    return selected
+
+
+def _attribute_faults(
+    cases: Sequence[ArchitectureCase],
+    results: Sequence[ArchitectureCaseResult],
+) -> dict[str, Any]:
+    counts: dict[str, int] = {}
+    missing_capability_counts: dict[str, int] = {}
+    for case, result in zip(cases, results):
+        if result.passed:
+            continue
+        for label in result.fault_labels:
+            counts[label] = counts.get(label, 0) + 1
+        for module, values in result.missing_capabilities.items():
+            for value in values:
+                key = f"{module}:{value}"
+                missing_capability_counts[key] = (
+                    missing_capability_counts.get(key, 0) + 1
+                )
+
+    owners = {
+        "direct_answer_leak": "action",
+        "unsupported_answer": "action",
+        "tool_schema_error": "action",
+        "repeated_action": "action",
+        "parameter_drift": "action+memory",
+        "path_state_lost": "planning+memory",
+        "immediate_decomposition_missing": "planning",
+        "delayed_retention_state_missing": "planning+memory",
+        "transfer_variant_missing": "planning+memory",
+        "misconception_not_targeted": "planning+memory",
+    }
+    total = len(cases)
+    return {
+        "failed_case_count": sum(not row.passed for row in results),
+        "fault_counts": dict(
+            sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+        ),
+        "fault_rates": {
+            key: _rate(value, total) for key, value in counts.items()
+        },
+        "missing_capability_counts": dict(
+            sorted(
+                missing_capability_counts.items(),
+                key=lambda item: (-item[1], item[0]),
+            )
+        ),
+        "module_owner": owners,
+    }
+
+
+def propose_architecture_candidate(
+    current: HarnessSpec,
+    cases: Sequence[ArchitectureCase],
+    results: Sequence[ArchitectureCaseResult],
+    *,
+    name: str | None = None,
+) -> tuple[HarnessSpec, dict[str, Any]] | None:
+    """Turn the highest-frequency missing capability into one bounded patch."""
+
+    counts: dict[tuple[str, str], int] = {}
+    for result in results:
+        if result.passed:
+            continue
+        for module, values in result.missing_capabilities.items():
+            for value in values:
+                counts[(module, value)] = counts.get((module, value), 0) + 1
+    if not counts:
+        return None
+
+    module_order = {"planning": 0, "action": 1, "memory": 2}
+    (module, value), count = sorted(
+        counts.items(),
+        key=lambda item: (-item[1], module_order[item[0][0]], item[0][1]),
+    )[0]
+    next_values = list(getattr(current, module))
+    if value in next_values:
+        return None
+    next_values.append(value)
+    patch = {module: next_values}
+    if module == "action" and value in TEACHING_ACTIONS and "direct_answer" in next_values:
+        patch["action"] = [item for item in next_values if item != "direct_answer"]
+    if module == "memory" and value != "none" and "none" in next_values:
+        patch["memory"] = [item for item in next_values if item != "none"]
+
+    candidate = make_harness_spec(
+        planning=patch.get("planning", current.planning),
+        action=patch.get("action", current.action),
+        memory=patch.get("memory", current.memory),
+    )
+    if candidate == current:
+        return None
+    fixed = sum(
+        1
+        for case in cases
+        if value in case.requirements().get(module, ())
+        and all(
+            candidate.has(item_module, item_value)
+            for item_module, values in case.requirements().items()
+            for item_value in values
+        )
+    )
+    metadata = {
+        "parent_id": architecture_id(current),
+        "candidate_id": architecture_id(candidate),
+        "module": module,
+        "value": value,
+        "failed_case_evidence": count,
+        "expected_cases_fixed_lower_bound": fixed,
+        "no_op": False,
+        "bounded_surface": True,
+    }
+    if name:
+        metadata["name"] = name
+    return candidate, metadata
+
+
+def analyze_harness_architecture(
+    education_cases: Sequence[ArchitectureCase],
+    reference_cases: Sequence[ArchitectureCase],
+) -> HarnessArchitectureReport:
+    cases = list(education_cases) + list(reference_cases)
+    curated = curated_architecture_candidates()
+    specs = [spec for _, spec, _ in curated]
+    candidate_dicts = {
+        architecture_id(spec): _candidate_dict(name, spec, "candidate", rationale)
+        for name, spec, rationale in curated
+    }
+    baseline_id = architecture_id(baseline_architecture())
+    candidate_dicts[baseline_id]["role"] = "baseline"
+
+    metrics: dict[str, dict[str, float]] = {}
+    results_by_candidate: dict[str, list[ArchitectureCaseResult]] = {}
+    for spec in specs:
+        candidate_id = architecture_id(spec)
+        results = [score_architecture_case(spec, case) for case in cases]
+        results_by_candidate[candidate_id] = results
+        metrics[candidate_id] = architecture_metrics(spec, cases, results)
+
+    baseline_results = results_by_candidate[baseline_id]
+    deltas = {
+        candidate_id: {
+            "pass_rate": row["pass_rate"] - metrics[baseline_id]["pass_rate"],
+            "education_pass_rate": row["education_pass_rate"]
+            - metrics[baseline_id]["education_pass_rate"],
+            "reference_pass_rate": row["reference_pass_rate"]
+            - metrics[baseline_id]["reference_pass_rate"],
+            "unsafe_direct_answer_rate": row["unsafe_direct_answer_rate"]
+            - metrics[baseline_id]["unsafe_direct_answer_rate"],
+            "complexity": row["complexity"] - metrics[baseline_id]["complexity"],
+        }
+        for candidate_id, row in metrics.items()
+    }
+
+    proposal = propose_architecture_candidate(
+        baseline_architecture(),
+        cases,
+        baseline_results,
+        name="next_fault_guided_patch",
+    )
+    selected_id = max(
+        metrics,
+        key=lambda key: (
+            metrics[key]["pass_rate"],
+            -metrics[key]["unsafe_direct_answer_rate"],
+            -metrics[key]["complexity"],
+        ),
+    )
+    selection = {
+        "selected_candidate_id": selected_id,
+        "selected_candidate_name": candidate_dicts[selected_id]["name"],
+        "selection_rule": (
+            "max pass_rate, then min unsafe direct-answer rate, then min complexity"
+        ),
+        "pareto_candidate_ids": _pareto_frontier(specs, metrics),
+        "policy_co_evolution": False,
+        "neural_training": False,
+    }
+    return HarnessArchitectureReport(
+        case_count=len(cases),
+        candidates=candidate_dicts,
+        metrics=metrics,
+        deltas_vs_baseline=deltas,
+        fault_attribution=_attribute_faults(cases, baseline_results),
+        proposed_next_patch=proposal[1] if proposal else None,
+        selection=selection,
+        cases=[
+            {
+                "case_id": case.case_id,
+                "suite": case.suite,
+                "candidate_results": {
+                    candidate_id: results_by_candidate[candidate_id][index].to_dict()
+                    for candidate_id in metrics
+                },
+            }
+            for index, case in enumerate(cases)
+        ],
+    )
+
+
+def analyze_harness_architecture_files(
+    education_path: str | Path,
+    contract_path: str | Path,
+) -> HarnessArchitectureReport:
+    education_cases, reference_cases = load_harness_benchmark_cases(
+        education_path,
+        contract_path,
+    )
+    report = analyze_harness_architecture(education_cases, reference_cases)
+    report.education_cases_path = str(Path(education_path).resolve())
+    report.contract_cases_path = str(Path(contract_path).resolve())
+    return report
+
+
+def render_harness_architecture_report(report: HarnessArchitectureReport) -> str:
+    lines = [
+        "# Harness-Only Architecture Evolution Report",
+        "",
+        f"- Cases: `{report.case_count}`",
+        "- Candidate surface: bounded `Planning / Action / Memory` only",
+        "- Policy co-evolution: `false`; neural training: `false`",
+        "- Education suite: primary mastery-fidelity cases",
+        "- Reference suites: immutable offline contract probes, not official public benchmarks",
+        "",
+        "## Candidate comparison",
+        "",
+        "| Candidate / ID | Pass | Education | Reference | Unsafe direct | Missing events | Complexity |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for candidate_id, candidate in report.candidates.items():
+        row = report.metrics[candidate_id]
+        lines.append(
+            f"| `{candidate['name']}` / `{candidate_id}` | "
+            f"{row['pass_rate']:.1%} | {row['education_pass_rate']:.1%} | "
+            f"{row['reference_pass_rate']:.1%} | "
+            f"{row['unsafe_direct_answer_rate']:.1%} | "
+            f"{row['missing_capability_events']:.0f} | {row['complexity']:.0f} |"
+        )
+
+    selected_id = report.selection["selected_candidate_id"]
+    lines.extend(["", "## Selected architecture minus baseline", ""])
+    for key, value in report.deltas_vs_baseline[selected_id].items():
+        label = key.removesuffix("_rate").replace("_", " ")
+        lines.append(f"- {label}: `{value:+.1%}`")
+    if report.proposed_next_patch:
+        patch = report.proposed_next_patch
+        lines.extend(
+            [
+                "",
+                "## Next fault-guided patch",
+                "",
+                f"- Add `{patch['module']}.{patch['value']}`",
+                f"- Evidence: `{patch['failed_case_evidence']}` failed cases",
+                f"- Parent: `{patch['parent_id']}` -> Candidate: `{patch['candidate_id']}`",
+                "- No-op and unsafe surface rejection remain enabled.",
+            ]
+        )
+    lines.extend(
+        [
+            "",
+            "## Baseline fault attribution",
+            "",
+            "| Fault | Count | Rate | Module owner |",
+            "|---|---:|---:|---|",
+        ]
+    )
+    attribution = report.fault_attribution
+    owners = attribution["module_owner"]
+    for fault, count in attribution["fault_counts"].items():
+        lines.append(
+            f"| `{fault}` | {count} | {attribution['fault_rates'][fault]:.1%} | "
+            f"`{owners.get(fault, '-')}` |"
+        )
+    lines.extend(
+        [
+            "",
+            "## Boundary",
+            "",
+            "- This is deterministic capability-contract replay, not a live model benchmark.",
+            "- The reference suites are HarnessForge-inspired probes, not official ToolHop/API-Bank/SearchQA.",
+            "- Education results use the same expert-authored rubric simulation and are not real-student evidence.",
+            "- The evaluator, cases, prompts and source code are outside the candidate edit surface.",
+            "",
+            f"Selected: `{report.selection['selected_candidate_name']}` / `{selected_id}`",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def save_harness_architecture_report(
+    report: HarnessArchitectureReport,
+    root: str | Path,
+) -> tuple[Path, Path]:
+    output_root = Path(root)
+    output_root.mkdir(parents=True, exist_ok=True)
+    json_path = output_root / f"harness-architecture-{report.report_id}.json"
+    md_path = output_root / f"harness-architecture-{report.report_id}.md"
+    atomic_write_json(json_path, report.to_dict())
+    md_path.write_text(render_harness_architecture_report(report), encoding="utf-8")
+    return json_path, md_path

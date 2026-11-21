@@ -112,3 +112,23 @@ The bounded values, compatibility matrix and result are documented in
 and read-only: it evaluates whether a policy objective has an executable harness
 pathway. It does not edit prompts, graph code, tools, rubrics, cases or
 evaluators, and it does not claim neural policy alignment.
+
+## Harness-only evolution layer
+
+v0.34 narrows the production RSI direction: **evolve the harness architecture,
+not a paired policy objective.**  The v0.33 joint-pair benchmark remains an
+offline construct-validity probe, but the current mainline is a smaller bounded
+surface:
+
+```text
+HarnessSpec(Planning, Action, Memory)
+```
+
+The benchmark keeps the 30 education mastery cases as primary and adds 18 local
+reference-inspired reliability probes for multi-hop tool, API and retrieval
+contracts.  Fault attribution proposes one bounded architecture patch at a time;
+the evaluator, cases, prompts, graph source and rubrics remain immutable.  The
+result and honest boundary are documented in
+[`HARNESS_EVOLUTION.md`](HARNESS_EVOLUTION.md).  This is capability-contract
+replay, not co-evolution, LoRA/SFT/RL, an official public-benchmark run, or a
+production promotion.
