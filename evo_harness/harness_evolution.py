@@ -645,11 +645,118 @@ def propose_architecture_candidate(
         )
     )
     metadata = {
+        "strategy": "single_module",
         "parent_id": architecture_id(current),
         "candidate_id": architecture_id(candidate),
         "module": module,
         "value": value,
         "failed_case_evidence": count,
+        "expected_cases_fixed_lower_bound": fixed,
+        "no_op": False,
+        "bounded_surface": True,
+    }
+    if name:
+        metadata["name"] = name
+    return candidate, metadata
+
+
+def propose_composite_architecture_candidate(
+    current: HarnessSpec,
+    cases: Sequence[ArchitectureCase],
+    results: Sequence[ArchitectureCaseResult],
+    *,
+    name: str | None = None,
+) -> tuple[HarnessSpec, dict[str, Any]] | None:
+    """Add the highest-evidence missing capability from each module at once.
+
+    This remains bounded: at most one Planning, one Action and one Memory value
+    may be added.  The generator cannot invent values, edit prompts, or touch
+    source code.
+    """
+
+    counts: dict[tuple[str, str], int] = {}
+    failed_case_ids: set[str] = set()
+    for result in results:
+        if result.passed:
+            continue
+        failed_case_ids.add(result.case_id)
+        for module, values in result.missing_capabilities.items():
+            for value in values:
+                counts[(module, value)] = counts.get((module, value), 0) + 1
+    if not counts:
+        return None
+
+    module_order = {"planning": 0, "action": 1, "memory": 2}
+    selected: list[tuple[str, str, int]] = []
+    patch_values: dict[str, list[str]] = {
+        module: list(getattr(current, module)) for module in module_order
+    }
+    for module in module_order:
+        module_counts = {
+            (item_module, value): count
+            for (item_module, value), count in counts.items()
+            if item_module == module and value not in getattr(current, module)
+        }
+        if not module_counts:
+            continue
+        (_, value), count = sorted(
+            module_counts.items(),
+            key=lambda item: (-item[1], item[0][1]),
+        )[0]
+        selected.append((module, value, count))
+        patch_values[module].append(value)
+
+    if not selected:
+        return None
+    if any(
+        module == "action" and value in TEACHING_ACTIONS
+        for module, value, _ in selected
+    ) and "direct_answer" in patch_values["action"]:
+        patch_values["action"] = [
+            item for item in patch_values["action"] if item != "direct_answer"
+        ]
+    if any(
+        module == "memory" and value != "none"
+        for module, value, _ in selected
+    ) and "none" in patch_values["memory"]:
+        patch_values["memory"] = [
+            item for item in patch_values["memory"] if item != "none"
+        ]
+
+    candidate = make_harness_spec(
+        planning=patch_values["planning"],
+        action=patch_values["action"],
+        memory=patch_values["memory"],
+    )
+    if candidate == current:
+        return None
+    selected_set = {(module, value) for module, value, _ in selected}
+    fixed = sum(
+        1
+        for case in cases
+        if any(
+            (module, value) in selected_set
+            for module, values in case.requirements().items()
+            for value in values
+        )
+        and all(
+            candidate.has(item_module, item_value)
+            for item_module, values in case.requirements().items()
+            for item_value in values
+        )
+    )
+    patches = [
+        {"module": module, "value": value, "failed_case_evidence": count}
+        for module, value, count in selected
+    ]
+    metadata = {
+        "strategy": "composite_modules",
+        "parent_id": architecture_id(current),
+        "candidate_id": architecture_id(candidate),
+        "module": "composite",
+        "value": "+".join(f"{module}.{value}" for module, value, _ in selected),
+        "patches": patches,
+        "failed_case_evidence": len(failed_case_ids),
         "expected_cases_fixed_lower_bound": fixed,
         "no_op": False,
         "bounded_surface": True,
@@ -707,6 +814,13 @@ def _proposal_branches(
         raise HarnessEvolutionError("population_size must be positive")
     branches: list[tuple[HarnessSpec, dict[str, Any]]] = []
     seen_ids = {architecture_id(current)}
+    composite = propose_composite_architecture_candidate(current, cases, results)
+    if composite is not None:
+        spec, metadata = composite
+        candidate_id = architecture_id(spec)
+        if candidate_id not in seen_ids:
+            seen_ids.add(candidate_id)
+            branches.append((spec, metadata))
     for module in ("planning", "action", "memory"):
         proposal = propose_architecture_candidate(
             current,
@@ -722,6 +836,8 @@ def _proposal_branches(
             continue
         seen_ids.add(candidate_id)
         branches.append((spec, metadata))
+    if len(branches) > population_size:
+        branches = branches[:population_size]
     return branches
 
 
@@ -842,6 +958,8 @@ def evolve_harness_architecture(
                     "round": round_index,
                     "module": row["module"],
                     "value": row["value"],
+                    "strategy": row.get("strategy", "single_module"),
+                    "patches": row.get("patches", []),
                     "train_metrics": row["train_metrics"],
                 }
             )

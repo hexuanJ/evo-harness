@@ -90,6 +90,11 @@ holdout `0% -> 45.5%`。剩余缺口集中在 `mastery_decay`、`delayed_check`�
 `loop_guard` 和 `prerequisite_gate`。把预算扩到 10 轮后，local contract suite
 train/holdout 都到 100%，但这仍是架构通路覆盖，不是 live model 质量。
 
+v0.34.3 改进候选生成：在“每个模块一个 bounded patch”之上增加 composite branch，
+每轮最多同时加一个 Planning、一个 Action 和一个 Memory 能力。仍不碰 prompt、
+source code、rubric 和 evaluator。同一 6 轮预算实际只执行 4 轮就在 train/holdout
+都到 `100%`；说明瓶颈不只是能力缺失，也包括单模块 branch 无法同时补齐联合通路。
+
 详细的业务定位、北极星指标、实验边界和失败模式见
 [`docs/PRODUCT_POSITIONING.md`](docs/PRODUCT_POSITIONING.md)。
 联合演化的完整边界见
@@ -103,6 +108,28 @@ Graph checkpoint/resume、失败归因、模型路由、成本控制、RAG 证�
 独立的功能堆叠。
 
 ## 版本记录
+
+### v0.34.3 Composite Architecture Branches
+
+1. Added bounded composite candidate generation:
+   at most one Planning + one Action + one Memory capability per candidate.
+2. Kept safety constraints: adding a teaching action removes `direct_answer`;
+   adding concrete memory removes `none`; unknown values remain rejected.
+3. Kept train-only selection and post-selection holdout scoring.
+4. With the same `--rounds 6 --population-size 3` budget, evolution now stops
+   after 4 accepted rounds because no additional bounded patch is needed.
+5. Accepted composite lineage:
+   - round 1: `planning.misconception_first + action.grounded_evidence + memory.provenance_terms`;
+   - round 2: `planning.task_decomposition + action.hint_ladder + memory.mastery_decay`;
+   - round 3: `planning.delayed_check + action.schema_preflight`;
+   - round 4: `planning.prerequisite_gate + action.loop_guard`.
+6. Result: train `0% -> 100%`; holdout `0% -> 100%`; unsafe direct answer
+   `100% -> 0%`.  This is deterministic capability-contract coverage, not a live
+   model quality claim.
+7. The improvement shows the prior bottleneck was joint-pathway exposure: single-
+   module patches exposed pieces, while composite bounded patches exposed the
+   combined Planning/Action/Memory pathway required by cases.
+8. Regression: 191 tests passed.
 
 ### v0.34.2 Architecture-Only Evolution Benchmark
 

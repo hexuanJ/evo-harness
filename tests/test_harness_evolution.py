@@ -11,6 +11,7 @@ from evo_harness.harness_evolution import (
     load_contract_cases,
     make_architecture_case,
     propose_architecture_candidate,
+    propose_composite_architecture_candidate,
     render_harness_architecture_report,
     save_harness_architecture_report,
     split_architecture_cases,
@@ -218,18 +219,27 @@ def test_architecture_only_evolution_learns_on_train_and_generalizes():
     )
     assert report.train_case_count == 38
     assert report.holdout_case_count == 22
-    assert report.rounds_executed == 6
+    # Composite branches should saturate the bounded suite in fewer rounds.
+    assert report.rounds_executed == 4
     assert report.baseline_train_metrics["pass_rate"] == 0.0
     assert report.baseline_holdout_metrics["pass_rate"] == 0.0
-    assert report.final_train_metrics["pass_rate"] > 0.0
-    assert report.final_holdout_metrics["pass_rate"] > 0.0
-    assert report.final_vs_baseline_train["pass_rate"] > 0.0
-    assert report.final_vs_baseline_holdout["pass_rate"] > 0.0
+    assert report.final_train_metrics["pass_rate"] == 1.0
+    assert report.final_holdout_metrics["pass_rate"] == 1.0
+    assert report.final_vs_baseline_train["pass_rate"] == 1.0
+    assert report.final_vs_baseline_holdout["pass_rate"] == 1.0
     assert report.final_train_metrics["unsafe_direct_answer_rate"] == 0.0
     assert report.final_holdout_metrics["unsafe_direct_answer_rate"] == 0.0
     assert report.residual_holdout_faults["fault_counts"].get(
         "direct_answer_leak"
     ) in (None, 0)
+    assert report.residual_holdout_faults["failed_case_count"] == 0
+    composite_entries = [
+        row
+        for row in report.archive.values()
+        if row.get("strategy") == "composite_modules"
+    ]
+    assert composite_entries
+    assert all(row["patches"] for row in composite_entries)
 
     rendered = render_harness_evolution_report(report)
     assert "Holdout is scored only after candidate selection." in rendered
@@ -239,6 +249,33 @@ def test_architecture_only_evolution_learns_on_train_and_generalizes():
     )
     assert json_path.exists()
     assert md_path.exists()
+
+
+def test_composite_proposal_is_bounded_and_removes_unsafe_direct_answer():
+    baseline = baseline_architecture()
+    case = make_architecture_case(
+        {
+            "case_id": "composite-1",
+            "suite": "toolhop_like",
+            "description": "composite contract",
+            "required_planning": ["task_decomposition"],
+            "required_action": ["grounded_evidence"],
+            "required_memory": ["provenance_terms"],
+            "fault_labels": ["path_state_lost"],
+            "complexity": 3,
+        }
+    )
+    results = [score_architecture_case(baseline, case)]
+    proposal = propose_composite_architecture_candidate(baseline, [case], results)
+    assert proposal is not None
+    candidate, metadata = proposal
+    assert candidate.has("planning", "task_decomposition")
+    assert candidate.has("action", "grounded_evidence")
+    assert candidate.has("memory", "provenance_terms")
+    assert not candidate.has("action", "direct_answer")
+    assert metadata["strategy"] == "composite_modules"
+    assert metadata["bounded_surface"] is True
+    assert len(metadata["patches"]) == 3
     with pytest.raises(HarnessEvolutionError, match="unsupported suite"):
         make_architecture_case(
             {

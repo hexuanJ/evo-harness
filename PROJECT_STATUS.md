@@ -1080,3 +1080,35 @@ naive-ReAct evidence production-grade.
 Boundary: deterministic architecture-contract replay only.  No live model, no
 official public benchmark, no real-student evidence, no policy co-evolution, no
 neural training, and no HarnessForge reproduction claims.
+
+## v0.34.3 Composite Architecture Branches
+
+- Added bounded composite candidate generation for architecture-only evolution:
+  - at most one Planning capability;
+  - at most one Action capability;
+  - at most one Memory capability.
+- Kept all existing constraints:
+  - unknown values are rejected;
+  - teaching actions remove `direct_answer`;
+  - concrete memory removes `none`;
+  - no prompt, source code, rubric, case or evaluator edits.
+- Kept train-only selection and post-selection holdout scoring.
+- The same requested budget (`6 rounds`, `3 branches per round`) now uses 4
+  accepted rounds and stops when no further bounded patch remains.
+- Accepted composite lineage:
+  1. `planning.misconception_first + action.grounded_evidence + memory.provenance_terms`;
+  2. `planning.task_decomposition + action.hint_ladder + memory.mastery_decay`;
+  3. `planning.delayed_check + action.schema_preflight`;
+  4. `planning.prerequisite_gate + action.loop_guard`.
+- Result:
+  - train: `0% -> 100%`;
+  - holdout: `0% -> 100%`;
+  - unsafe direct answer: `100% -> 0%` on both splits.
+- Diagnosis: the prior six-round bottleneck was not only isolated capability
+  absence; single-module branches could not expose the joint
+  Planning/Action/Memory pathway required by contract cases.
+- Added 1 test; current regression: 191 passed.
+
+Boundary: deterministic capability-contract coverage only.  This is not a live
+model quality claim, official public benchmark claim, real-student claim, policy
+co-evolution claim, neural-training claim, or HarnessForge reproduction claim.

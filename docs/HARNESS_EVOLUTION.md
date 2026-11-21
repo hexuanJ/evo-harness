@@ -148,6 +148,48 @@ action.grounded_evidence
   -> action.schema_preflight
 ```
 
+### Improvement: bounded composite branches
+
+v0.34.3 keeps every edit bounded but changes candidate generation.  In addition
+to single-module branches, the generator can propose a composite branch with:
+
+```text
+at most one Planning capability
++ at most one Action capability
++ at most one Memory capability
+```
+
+It cannot edit prompts, source code, rubrics, cases or evaluators.  Safety
+constraints remain:
+
+```text
+teaching action added => direct_answer removed
+concrete memory added => memory.none removed
+unknown capability => rejected before replay
+```
+
+With the same requested budget (`6 rounds`, `3 branches per round`), the run now
+uses 4 accepted rounds and then stops because no further bounded patch remains.
+
+| Round | Composite patch | Train pass | Missing events |
+|---|---|---:|---:|
+| 1 | `planning.misconception_first + action.grounded_evidence + memory.provenance_terms` | 0.0% | 80 |
+| 2 | `planning.task_decomposition + action.hint_ladder + memory.mastery_decay` | 34.2% | 29 |
+| 3 | `planning.delayed_check + action.schema_preflight` | 78.9% | 8 |
+| 4 | `planning.prerequisite_gate + action.loop_guard` | 100.0% | 0 |
+
+Final metrics:
+
+| Split | Baseline pass | Final pass | Unsafe direct | Complexity |
+|---|---:|---:|---:|---:|
+| train | 0.0% | **100.0%** | 0.0% | 10 |
+| holdout | 0.0% | **100.0%** | 0.0% | 10 |
+
+This local result identifies the previous bottleneck more precisely: the issue
+was not only a missing isolated capability, but the absence of a jointly exposed
+Planning / Action / Memory pathway.  It remains deterministic contract replay and
+does not prove live-model improvement.
+
 ### Extended budget result: 10 rounds
 
 With the same branch width, 10 rounds reaches:
