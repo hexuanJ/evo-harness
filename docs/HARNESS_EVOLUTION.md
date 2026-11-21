@@ -34,10 +34,12 @@ The primary suite remains education-specific:
 1. **Education mastery:** 30 existing textbook-derived mastery-fidelity cases.
    Requirements are derived from the direct-answer arm's unsafe answer, delayed
    retention, transfer and misconception evidence.
-2. **Reference-inspired reliability probes:** 18 immutable offline cases split
-   into `toolhop_like` (6), `api_bank_like` (6) and `searchqa_like` (6).
-   They check multi-hop planning, schema preflight, loop control, evidence
-   grounding and provenance memory.
+2. **Reference-inspired reliability probes:** 30 immutable offline cases in two
+   files:
+   - `reference_contract_cases-v1.jsonl`: 18 evolution-suite cases split into
+     `toolhop_like` (6), `api_bank_like` (6) and `searchqa_like` (6);
+   - `reference_contract_cases-v2-holdout.jsonl`: 12 held-out cases split into
+     4 cases for each of those three families.
 
 These are **not** official ToolHop, API-Bank or SearchQA runs.  They are local
 contract probes inspired by the failure modes those benchmark families exercise.
@@ -89,6 +91,79 @@ collect failed cases
 For the baseline, the next selected patch is
 `memory.provenance_terms` with evidence from 48 failed cases.
 
+## Train/holdout evolution experiment
+
+v0.34.2 implements the paper's architecture-direction loop without policy
+co-evolution:
+
+```text
+score train failures
+  -> attribute missing capabilities to Planning / Action / Memory
+  -> branch one bounded patch per module
+  -> replay branches on train only
+  -> select by pass / unsafe / missing-event / complexity
+  -> archive stable candidate ids and rejected branches
+  -> score holdout only after selection
+```
+
+The deterministic suite-stratified split produces:
+
+```text
+train:   20 education + 18 reference probes = 38
+holdout: 10 education + 12 reference probes = 22
+```
+
+### Budget-limited result: 6 rounds, 3 branches per round
+
+| Split | Candidate | Pass | Education | Reference probes | Unsafe direct | Complexity |
+|---|---|---:|---:|---:|---:|---:|
+| train | baseline | 0.0% | 0.0% | 0.0% | 100.0% | 0 |
+| train | final | 50.0% | 35.0% | 66.7% | 0.0% | 6 |
+| holdout | baseline | 0.0% | 0.0% | 0.0% | 100.0% | 0 |
+| holdout | final | 45.5% | 30.0% | 58.3% | 0.0% | 6 |
+
+This answers the main validity question: **architecture-only evolution produces a
+nonzero transfer lift, not merely a train-only artifact.**  The train lift is
+`+50.0 pt`; the holdout lift is `+45.5 pt`.  The small holdout-minus-train gap
+(`-4.5 pt`) suggests the selected capability family is useful, but the sample is
+deterministic and too small for a statistical generalization claim.
+
+The remaining failures expose where the budget stopped:
+
+| Missing capability | Failed holdout cases |
+|---|---:|
+| `memory.mastery_decay` | 7 |
+| `planning.delayed_check` | 6 |
+| `action.loop_guard` | 5 |
+| `planning.prerequisite_gate` | 1 |
+
+The accepted lineage was:
+
+```text
+action.grounded_evidence
+  -> memory.provenance_terms
+  -> planning.misconception_first
+  -> action.hint_ladder
+  -> planning.task_decomposition
+  -> action.schema_preflight
+```
+
+### Extended budget result: 10 rounds
+
+With the same branch width, 10 rounds reaches:
+
+```text
+train pass   = 100.0%
+holdout pass = 100.0%
+```
+
+This is **not** a claim of model quality or classroom learning.  It means the
+evolved contract architecture exposes all Planning / Action / Memory pathways
+required by the local deterministic holdout.  Because the holdout was designed to
+exercise the same bounded capability families, zero generalization gap here is
+expected for contract replay; it still needs a live model benchmark before any
+quality claim.
+
 ## Boundary
 
 1. This is a deterministic architecture-contract replay, not a live model run.
@@ -99,6 +174,8 @@ For the baseline, the next selected patch is
    reproduction.
 5. `full_architecture` is a benchmark-selected declarative candidate, not yet an
    approved live tutoring graph configuration.
+6. Train/holdout evolution is deterministic capability replay. The holdout
+   overlap is by capability family, not evidence of live-model generalization.
 
 ## Command
 
@@ -108,5 +185,17 @@ evo-harness harness-bench \
   --education-cases ./evals/mastery_fidelity/cases-v1.jsonl \
   --contract-cases ./evals/harness_evolution/reference_contract_cases-v1.jsonl \
   --report-root ./.evo/harness_architecture \
+  --save
+```
+
+```bash
+source .venv/bin/activate
+evo-harness harness-evolve \
+  --education-cases ./evals/mastery_fidelity/cases-v1.jsonl \
+  --train-contract-cases ./evals/harness_evolution/reference_contract_cases-v1.jsonl \
+  --holdout-contract-cases ./evals/harness_evolution/reference_contract_cases-v2-holdout.jsonl \
+  --rounds 6 \
+  --population-size 3 \
+  --report-root ./.evo/harness_evolution \
   --save
 ```

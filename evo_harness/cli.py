@@ -62,8 +62,11 @@ from .joint_evolution import (
 )
 from .harness_evolution import (
     analyze_harness_architecture_files,
+    analyze_harness_evolution_files,
     render_harness_architecture_report,
+    render_harness_evolution_report,
     save_harness_architecture_report,
+    save_harness_evolution_report,
 )
 from .events import JsonlEventStore
 from .eval import EvalRunner, find_report, list_eval_cases
@@ -729,6 +732,36 @@ def harness_architecture_benchmark(
         md_path = Path("<stdout>")
     print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2, default=str))
     print(f"\n{render_harness_architecture_report(report)}")
+    if save:
+        print(f"JSON report: {json_path}")
+        print(f"Markdown report: {md_path}")
+
+
+def harness_architecture_evolution(
+    education_cases_path: Path,
+    train_contract_path: Path,
+    holdout_contract_path: Path,
+    rounds: int,
+    population_size: int,
+    train_ratio: float,
+    report_root: Path,
+    save: bool,
+) -> None:
+    report = analyze_harness_evolution_files(
+        education_cases_path,
+        train_contract_path,
+        holdout_contract_path,
+        rounds=rounds,
+        population_size=population_size,
+        train_ratio=train_ratio,
+    )
+    if save:
+        json_path, md_path = save_harness_evolution_report(report, report_root)
+    else:
+        json_path = Path("<stdout>")
+        md_path = Path("<stdout>")
+    print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2, default=str))
+    print(f"\n{render_harness_evolution_report(report)}")
     if save:
         print(f"JSON report: {json_path}")
         print(f"Markdown report: {md_path}")
@@ -1919,6 +1952,35 @@ def main() -> None:
         help="Save JSON and Markdown reports",
     )
 
+    harness_evolve_parser = sub.add_parser(
+        "harness-evolve",
+        help="Run train/holdout architecture-only evolution",
+    )
+    harness_evolve_parser.add_argument(
+        "--education-cases",
+        default="./evals/mastery_fidelity/cases-v1.jsonl",
+    )
+    harness_evolve_parser.add_argument(
+        "--train-contract-cases",
+        default="./evals/harness_evolution/reference_contract_cases-v1.jsonl",
+    )
+    harness_evolve_parser.add_argument(
+        "--holdout-contract-cases",
+        default="./evals/harness_evolution/reference_contract_cases-v2-holdout.jsonl",
+    )
+    harness_evolve_parser.add_argument("--rounds", type=int, default=6)
+    harness_evolve_parser.add_argument("--population-size", type=int, default=3)
+    harness_evolve_parser.add_argument("--train-ratio", type=float, default=0.67)
+    harness_evolve_parser.add_argument(
+        "--report-root",
+        default="./.evo/harness_evolution",
+    )
+    harness_evolve_parser.add_argument(
+        "--save",
+        action="store_true",
+        help="Save JSON and Markdown reports",
+    )
+
     tutor_parser = sub.add_parser(
         "tutor",
         help="Run one education tutoring turn with memory, RAG and online monitor",
@@ -2896,6 +2958,21 @@ def main() -> None:
             harness_architecture_benchmark(
                 education_cases_path=Path(args.education_cases).resolve(),
                 contract_cases_path=Path(args.contract_cases).resolve(),
+                report_root=Path(args.report_root).resolve(),
+                save=args.save,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            parser.error(str(exc))
+
+    if args.command == "harness-evolve":
+        try:
+            harness_architecture_evolution(
+                education_cases_path=Path(args.education_cases).resolve(),
+                train_contract_path=Path(args.train_contract_cases).resolve(),
+                holdout_contract_path=Path(args.holdout_contract_cases).resolve(),
+                rounds=args.rounds,
+                population_size=args.population_size,
+                train_ratio=args.train_ratio,
                 report_root=Path(args.report_root).resolve(),
                 save=args.save,
             )

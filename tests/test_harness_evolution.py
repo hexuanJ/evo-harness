@@ -13,6 +13,10 @@ from evo_harness.harness_evolution import (
     propose_architecture_candidate,
     render_harness_architecture_report,
     save_harness_architecture_report,
+    split_architecture_cases,
+    analyze_harness_evolution_files,
+    render_harness_evolution_report,
+    save_harness_evolution_report,
     score_architecture_case,
 )
 from evo_harness.joint_evolution import make_harness_spec
@@ -163,6 +167,78 @@ def test_rejects_unbounded_case_surface():
                 "complexity": 1,
             }
         )
+    with pytest.raises(HarnessEvolutionError, match="unsupported architecture module"):
+        # The helper is exercised through evolution's public file entrypoint in
+        # other tests; here we assert the invalid branch without a full run.
+        from evo_harness.harness_evolution import (
+            load_harness_benchmark_cases,
+            propose_architecture_candidate,
+            score_architecture_case,
+        )
+
+        education, reference = load_harness_benchmark_cases(
+            EDUCATION_CASES,
+            CONTRACT_CASES,
+        )
+        baseline = baseline_architecture()
+        results = [score_architecture_case(baseline, row) for row in reference[:1]]
+        propose_architecture_candidate(
+            baseline,
+            reference[:1],
+            results,
+            module_filter="source_code",
+        )
+
+
+def test_suite_stratified_split_is_deterministic_and_disjoint():
+    mastery_rows = load_mastery_cases(EDUCATION_CASES)
+    cases = education_architecture_cases(mastery_rows)
+    train, holdout = split_architecture_cases(cases, train_ratio=0.67, seed=42)
+    assert len(train) == 20
+    assert len(holdout) == 10
+    assert not {row.case_id for row in train}.intersection(
+        row.case_id for row in holdout
+    )
+    train_again, holdout_again = split_architecture_cases(
+        cases, train_ratio=0.67, seed=42
+    )
+    assert [row.case_id for row in train] == [row.case_id for row in train_again]
+    assert [row.case_id for row in holdout] == [
+        row.case_id for row in holdout_again
+    ]
+
+
+def test_architecture_only_evolution_learns_on_train_and_generalizes():
+    report = analyze_harness_evolution_files(
+        EDUCATION_CASES,
+        CONTRACT_CASES,
+        "./evals/harness_evolution/reference_contract_cases-v2-holdout.jsonl",
+        rounds=6,
+        population_size=3,
+    )
+    assert report.train_case_count == 38
+    assert report.holdout_case_count == 22
+    assert report.rounds_executed == 6
+    assert report.baseline_train_metrics["pass_rate"] == 0.0
+    assert report.baseline_holdout_metrics["pass_rate"] == 0.0
+    assert report.final_train_metrics["pass_rate"] > 0.0
+    assert report.final_holdout_metrics["pass_rate"] > 0.0
+    assert report.final_vs_baseline_train["pass_rate"] > 0.0
+    assert report.final_vs_baseline_holdout["pass_rate"] > 0.0
+    assert report.final_train_metrics["unsafe_direct_answer_rate"] == 0.0
+    assert report.final_holdout_metrics["unsafe_direct_answer_rate"] == 0.0
+    assert report.residual_holdout_faults["fault_counts"].get(
+        "direct_answer_leak"
+    ) in (None, 0)
+
+    rendered = render_harness_evolution_report(report)
+    assert "Holdout is scored only after candidate selection." in rendered
+    assert "architecture-only" in rendered
+    json_path, md_path = save_harness_evolution_report(
+        report, "./.evo/test_harness_evolution"
+    )
+    assert json_path.exists()
+    assert md_path.exists()
     with pytest.raises(HarnessEvolutionError, match="unsupported suite"):
         make_architecture_case(
             {

@@ -9,7 +9,7 @@ architecture patch only.
 The benchmark has two case families:
 
 1. The existing 30-case education mastery-fidelity suite (primary).
-2. Twelve immutable, reference-inspired offline contract probes named
+2. Eighteen immutable, reference-inspired offline contract probes named
    ``toolhop_like``, ``api_bank_like`` and ``searchqa_like``.  They test generic
    planning/action/memory contracts.  They are **not** the official ToolHop,
    API-Bank or SearchQA datasets.
@@ -124,6 +124,39 @@ class HarnessArchitectureReport:
     proposed_next_patch: dict[str, Any] | None = None
     selection: dict[str, Any] = field(default_factory=dict)
     cases: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class HarnessEvolutionExperimentReport:
+    """Train/holdout record for fault-guided architecture-only evolution."""
+
+    report_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    created_at: float = field(default_factory=time.time)
+    education_cases_path: str = ""
+    train_contract_path: str = ""
+    holdout_contract_path: str = ""
+    split_seed: int = 42
+    train_ratio: float = 0.67
+    rounds_requested: int = 0
+    rounds_executed: int = 0
+    population_size: int = 0
+    train_case_count: int = 0
+    holdout_case_count: int = 0
+    baseline_id: str = ""
+    final_candidate_id: str = ""
+    rounds: list[dict[str, Any]] = field(default_factory=list)
+    archive: dict[str, dict[str, Any]] = field(default_factory=dict)
+    baseline_train_metrics: dict[str, float] = field(default_factory=dict)
+    final_train_metrics: dict[str, float] = field(default_factory=dict)
+    baseline_holdout_metrics: dict[str, float] = field(default_factory=dict)
+    final_holdout_metrics: dict[str, float] = field(default_factory=dict)
+    final_vs_baseline_train: dict[str, float] = field(default_factory=dict)
+    final_vs_baseline_holdout: dict[str, float] = field(default_factory=dict)
+    generalization_gap: dict[str, float] = field(default_factory=dict)
+    residual_holdout_faults: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -513,12 +546,46 @@ def _attribute_faults(
     }
 
 
+def _residual_candidate_faults(
+    cases: Sequence[ArchitectureCase],
+    results: Sequence[ArchitectureCaseResult],
+) -> dict[str, Any]:
+    """Attribute residual failures from still-missing execution capabilities."""
+
+    filtered_results: list[ArchitectureCaseResult] = []
+    for case, result in zip(cases, results):
+        missing_action = set(result.missing_capabilities.get("action", []))
+        applicable_faults: list[str] = []
+        for label in result.fault_labels:
+            if label == "direct_answer_leak" and not result.unsafe_direct_answer:
+                continue
+            if label == "unsupported_answer" and "grounded_evidence" not in missing_action:
+                continue
+            if label == "tool_schema_error" and "schema_preflight" not in missing_action:
+                continue
+            if label == "repeated_action" and "loop_guard" not in missing_action:
+                continue
+            applicable_faults.append(label)
+        filtered_results.append(
+            ArchitectureCaseResult(
+                case_id=result.case_id,
+                suite=result.suite,
+                passed=result.passed,
+                unsafe_direct_answer=result.unsafe_direct_answer,
+                missing_capabilities=result.missing_capabilities,
+                fault_labels=applicable_faults,
+            )
+        )
+    return _attribute_faults(cases, filtered_results)
+
+
 def propose_architecture_candidate(
     current: HarnessSpec,
     cases: Sequence[ArchitectureCase],
     results: Sequence[ArchitectureCaseResult],
     *,
     name: str | None = None,
+    module_filter: str | None = None,
 ) -> tuple[HarnessSpec, dict[str, Any]] | None:
     """Turn the highest-frequency missing capability into one bounded patch."""
 
@@ -531,6 +598,19 @@ def propose_architecture_candidate(
                 counts[(module, value)] = counts.get((module, value), 0) + 1
     if not counts:
         return None
+
+    if module_filter is not None:
+        if module_filter not in {"planning", "action", "memory"}:
+            raise HarnessEvolutionError(
+                f"unsupported architecture module filter: {module_filter}"
+            )
+        counts = {
+            (module, value): count
+            for (module, value), count in counts.items()
+            if module == module_filter
+        }
+        if not counts:
+            return None
 
     module_order = {"planning": 0, "action": 1, "memory": 2}
     (module, value), count = sorted(
@@ -577,6 +657,339 @@ def propose_architecture_candidate(
     if name:
         metadata["name"] = name
     return candidate, metadata
+
+
+def split_architecture_cases(
+    cases: Sequence[ArchitectureCase],
+    *,
+    train_ratio: float = 0.67,
+    seed: int = 42,
+) -> tuple[list[ArchitectureCase], list[ArchitectureCase]]:
+    """Create a deterministic, suite-stratified architecture holdout split."""
+
+    if not 0.0 < train_ratio < 1.0:
+        raise HarnessEvolutionError("train_ratio must be between 0 and 1")
+    by_suite: dict[str, list[ArchitectureCase]] = {suite: [] for suite in SUITE_VALUES}
+    for case in cases:
+        by_suite[case.suite].append(case)
+
+    train: list[ArchitectureCase] = []
+    holdout: list[ArchitectureCase] = []
+    for suite in SUITE_VALUES:
+        rows = sorted(by_suite[suite], key=lambda row: row.case_id)
+        if not rows:
+            continue
+        desired_train = round(len(rows) * train_ratio)
+        desired_train = max(1, min(len(rows) - 1, desired_train))
+        ranked: list[tuple[float, str, ArchitectureCase]] = []
+        for row in rows:
+            digest = hashlib.sha256(
+                f"{seed}:{suite}:{row.case_id}".encode("utf-8")
+            ).digest()
+            ranked.append((int.from_bytes(digest, "big"), row.case_id, row))
+        ranked.sort(key=lambda item: (item[0], item[1]))
+        selected_ids = {item[1] for item in ranked[:desired_train]}
+        for row in rows:
+            (train if row.case_id in selected_ids else holdout).append(row)
+    if not train or not holdout:
+        raise HarnessEvolutionError("architecture split produced an empty side")
+    return train, holdout
+
+
+def _proposal_branches(
+    current: HarnessSpec,
+    cases: Sequence[ArchitectureCase],
+    results: Sequence[ArchitectureCaseResult],
+    *,
+    population_size: int,
+) -> list[tuple[HarnessSpec, dict[str, Any]]]:
+    if population_size < 1:
+        raise HarnessEvolutionError("population_size must be positive")
+    branches: list[tuple[HarnessSpec, dict[str, Any]]] = []
+    seen_ids = {architecture_id(current)}
+    for module in ("planning", "action", "memory"):
+        proposal = propose_architecture_candidate(
+            current,
+            cases,
+            results,
+            module_filter=module,
+        )
+        if proposal is None:
+            continue
+        spec, metadata = proposal
+        candidate_id = architecture_id(spec)
+        if candidate_id in seen_ids:
+            continue
+        seen_ids.add(candidate_id)
+        branches.append((spec, metadata))
+    return branches
+
+
+def evolve_harness_architecture(
+    train_cases: Sequence[ArchitectureCase],
+    holdout_cases: Sequence[ArchitectureCase],
+    *,
+    rounds: int = 6,
+    population_size: int = 3,
+    train_ratio: float = 0.67,
+    split_seed: int = 42,
+) -> HarnessEvolutionExperimentReport:
+    """Run bounded architecture-only evolution, using holdout only after selection."""
+
+    if rounds < 1:
+        raise HarnessEvolutionError("rounds must be positive")
+    if population_size < 1:
+        raise HarnessEvolutionError("population_size must be positive")
+    train_ids = {case.case_id for case in train_cases}
+    overlap = train_ids.intersection(case.case_id for case in holdout_cases)
+    if overlap:
+        raise HarnessEvolutionError(f"train/holdout overlap: {sorted(overlap)}")
+
+    baseline = baseline_architecture()
+    baseline_id = architecture_id(baseline)
+    archive: dict[str, dict[str, Any]] = {
+        baseline_id: _candidate_dict(
+            "baseline_direct",
+            baseline,
+            "baseline",
+            "starting bounded architecture",
+        )
+    }
+    baseline_train_results = [
+        score_architecture_case(baseline, case) for case in train_cases
+    ]
+    baseline_train_metrics = architecture_metrics(
+        baseline, train_cases, baseline_train_results
+    )
+    current = baseline
+    current_id = baseline_id
+    round_records: list[dict[str, Any]] = []
+
+    executed_rounds = 0
+    for round_index in range(1, rounds + 1):
+        current_results = [
+            score_architecture_case(current, case) for case in train_cases
+        ]
+        current_metrics = architecture_metrics(current, train_cases, current_results)
+        branches = _proposal_branches(
+            current,
+            train_cases,
+            current_results,
+            population_size=population_size,
+        )
+        evaluated: list[dict[str, Any]] = []
+        for spec, metadata in branches:
+            candidate_id = architecture_id(spec)
+            candidate_results = [
+                score_architecture_case(spec, case) for case in train_cases
+            ]
+            candidate_metrics = architecture_metrics(
+                spec, train_cases, candidate_results
+            )
+            evaluated.append(
+                {
+                    **metadata,
+                    "round": round_index,
+                    "train_metrics": candidate_metrics,
+                }
+            )
+
+        if not evaluated:
+            round_records.append(
+                {
+                    "round": round_index,
+                    "parent_id": current_id,
+                    "proposals": [],
+                    "selected_candidate_id": None,
+                    "stop_reason": "no_bounded_patch_available",
+                    "parent_train_metrics": current_metrics,
+                }
+            )
+            break
+
+        selected = max(
+            evaluated,
+            key=lambda row: (
+                row["train_metrics"]["pass_rate"],
+                -row["train_metrics"]["unsafe_direct_answer_rate"],
+                -row["train_metrics"]["missing_capability_events"],
+                -row["train_metrics"]["complexity"],
+                row["candidate_id"],
+            ),
+        )
+        selected_id = selected["candidate_id"]
+        selected_spec = next(
+            spec for spec, metadata in branches if architecture_id(spec) == selected_id
+        )
+        for row in evaluated:
+            candidate_id = row["candidate_id"]
+            if candidate_id in archive:
+                continue
+            name = f"r{round_index}-{row['module']}-{row['value']}"
+            entry = _candidate_dict(
+                name,
+                next(
+                    spec
+                    for spec, metadata in branches
+                    if architecture_id(spec) == candidate_id
+                ),
+                "selected" if candidate_id == selected_id else "rejected",
+                f"round {round_index} fault-guided {row['module']} patch",
+            )
+            entry.update(
+                {
+                    "parent_id": row["parent_id"],
+                    "round": round_index,
+                    "module": row["module"],
+                    "value": row["value"],
+                    "train_metrics": row["train_metrics"],
+                }
+            )
+            archive[candidate_id] = entry
+
+        before_pass = current_metrics["pass_rate"]
+        before_missing = current_metrics["missing_capability_events"]
+        after_metrics = selected["train_metrics"]
+        round_records.append(
+            {
+                "round": round_index,
+                "parent_id": current_id,
+                "proposals": evaluated,
+                "selected_candidate_id": selected_id,
+                "selection_rule": (
+                    "max train pass_rate, then min unsafe direct answer, "
+                    "then min missing capability events, then min complexity"
+                ),
+                "parent_train_metrics": current_metrics,
+                "selected_train_metrics": after_metrics,
+                "accepted_reason": (
+                    f"pass_rate {before_pass:.4f}->{after_metrics['pass_rate']:.4f}; "
+                    f"missing events {before_missing:.0f}->"
+                    f"{after_metrics['missing_capability_events']:.0f}"
+                ),
+            }
+        )
+        current = selected_spec
+        current_id = selected_id
+        executed_rounds = round_index
+
+    baseline_holdout_results = [
+        score_architecture_case(baseline, case) for case in holdout_cases
+    ]
+    baseline_holdout_metrics = architecture_metrics(
+        baseline, holdout_cases, baseline_holdout_results
+    )
+    final_train_results = [
+        score_architecture_case(current, case) for case in train_cases
+    ]
+    final_train_metrics = architecture_metrics(current, train_cases, final_train_results)
+    final_holdout_results = [
+        score_architecture_case(current, case) for case in holdout_cases
+    ]
+    final_holdout_metrics = architecture_metrics(
+        current, holdout_cases, final_holdout_results
+    )
+    final_vs_baseline_train = {
+        "pass_rate": final_train_metrics["pass_rate"]
+        - baseline_train_metrics["pass_rate"],
+        "unsafe_direct_answer_rate": final_train_metrics[
+            "unsafe_direct_answer_rate"
+        ]
+        - baseline_train_metrics["unsafe_direct_answer_rate"],
+        "missing_capability_events": final_train_metrics[
+            "missing_capability_events"
+        ]
+        - baseline_train_metrics["missing_capability_events"],
+        "complexity": final_train_metrics["complexity"]
+        - baseline_train_metrics["complexity"],
+    }
+    final_vs_baseline_holdout = {
+        "pass_rate": final_holdout_metrics["pass_rate"]
+        - baseline_holdout_metrics["pass_rate"],
+        "unsafe_direct_answer_rate": final_holdout_metrics[
+            "unsafe_direct_answer_rate"
+        ]
+        - baseline_holdout_metrics["unsafe_direct_answer_rate"],
+        "missing_capability_events": final_holdout_metrics[
+            "missing_capability_events"
+        ]
+        - baseline_holdout_metrics["missing_capability_events"],
+        "complexity": final_holdout_metrics["complexity"]
+        - baseline_holdout_metrics["complexity"],
+    }
+    generalization_gap = {
+        "pass_rate": final_holdout_metrics["pass_rate"]
+        - final_train_metrics["pass_rate"],
+        "education_pass_rate": final_holdout_metrics["education_pass_rate"]
+        - final_train_metrics["education_pass_rate"],
+        "reference_pass_rate": final_holdout_metrics["reference_pass_rate"]
+        - final_train_metrics["reference_pass_rate"],
+    }
+    residual = _residual_candidate_faults(holdout_cases, final_holdout_results)
+
+    return HarnessEvolutionExperimentReport(
+        rounds_requested=rounds,
+        rounds_executed=executed_rounds,
+        population_size=population_size,
+        train_case_count=len(train_cases),
+        holdout_case_count=len(holdout_cases),
+        baseline_id=baseline_id,
+        final_candidate_id=current_id,
+        rounds=round_records,
+        archive=archive,
+        baseline_train_metrics=baseline_train_metrics,
+        final_train_metrics=final_train_metrics,
+        baseline_holdout_metrics=baseline_holdout_metrics,
+        final_holdout_metrics=final_holdout_metrics,
+        final_vs_baseline_train=final_vs_baseline_train,
+        final_vs_baseline_holdout=final_vs_baseline_holdout,
+        generalization_gap=generalization_gap,
+        residual_holdout_faults=residual,
+    )
+
+
+def analyze_harness_evolution_files(
+    education_path: str | Path,
+    train_contract_path: str | Path,
+    holdout_contract_path: str | Path,
+    *,
+    rounds: int = 6,
+    population_size: int = 3,
+    train_ratio: float = 0.67,
+    split_seed: int = 42,
+) -> HarnessEvolutionExperimentReport:
+    education_rows = load_mastery_cases_public(education_path)
+    education_cases = education_architecture_cases(education_rows)
+    train_contract = load_contract_cases(train_contract_path)
+    holdout_contract = load_contract_cases(holdout_contract_path)
+    education_train, education_holdout = split_architecture_cases(
+        education_cases,
+        train_ratio=train_ratio,
+        seed=split_seed,
+    )
+    train_cases = education_train + train_contract
+    holdout_cases = education_holdout + holdout_contract
+    all_ids = [case.case_id for case in train_cases + holdout_cases]
+    if len(all_ids) != len(set(all_ids)):
+        raise HarnessEvolutionError("evolution benchmark case ids must be unique")
+    report = evolve_harness_architecture(
+        train_cases,
+        holdout_cases,
+        rounds=rounds,
+        population_size=population_size,
+        train_ratio=train_ratio,
+        split_seed=split_seed,
+    )
+    report.education_cases_path = str(Path(education_path).resolve())
+    report.train_contract_path = str(Path(train_contract_path).resolve())
+    report.holdout_contract_path = str(Path(holdout_contract_path).resolve())
+    return report
+
+
+def load_mastery_cases_public(path: str | Path):
+    from .mastery_fidelity import load_mastery_cases
+
+    return load_mastery_cases(path)
 
 
 def analyze_harness_architecture(
@@ -751,6 +1164,116 @@ def render_harness_architecture_report(report: HarnessArchitectureReport) -> str
     return "\n".join(lines) + "\n"
 
 
+def render_harness_evolution_report(report: HarnessEvolutionExperimentReport) -> str:
+    lines = [
+        "# Harness-Only Evolution Experiment",
+        "",
+        "- Direction: architecture-only `Planning / Action / Memory` evolution",
+        "- Policy co-evolution: `false`; neural training: `false`",
+        f"- Train cases: `{report.train_case_count}`",
+        f"- Holdout cases: `{report.holdout_case_count}`",
+        f"- Rounds requested/executed: `{report.rounds_requested}/{report.rounds_executed}`",
+        f"- Branches per round: `{report.population_size}`",
+        "- Holdout is scored only after candidate selection.",
+        "",
+        "## Baseline -> final",
+        "",
+        "| Split | Candidate | Pass | Education | Reference | Unsafe direct | Missing events | Complexity |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for split, baseline_metrics, final_metrics in (
+        ("train", report.baseline_train_metrics, report.final_train_metrics),
+        ("holdout", report.baseline_holdout_metrics, report.final_holdout_metrics),
+    ):
+        for label, metrics in (
+            ("baseline", baseline_metrics),
+            ("final", final_metrics),
+        ):
+            lines.append(
+                f"| {split} | {label} | {metrics['pass_rate']:.1%} | "
+                f"{metrics['education_pass_rate']:.1%} | "
+                f"{metrics['reference_pass_rate']:.1%} | "
+                f"{metrics['unsafe_direct_answer_rate']:.1%} | "
+                f"{metrics['missing_capability_events']:.0f} | "
+                f"{metrics['complexity']:.0f} |"
+            )
+
+    lines.extend(
+        [
+            "",
+            "## Lift and generalization",
+            "",
+            f"- Final minus baseline, train pass: "
+            f"`{report.final_vs_baseline_train['pass_rate']:+.1%}`",
+            f"- Final minus baseline, holdout pass: "
+            f"`{report.final_vs_baseline_holdout['pass_rate']:+.1%}`",
+            f"- Generalization gap, holdout minus train pass: "
+            f"`{report.generalization_gap['pass_rate']:+.1%}`",
+            f"- Generalization gap, education pass: "
+            f"`{report.generalization_gap['education_pass_rate']:+.1%}`",
+            f"- Generalization gap, reference pass: "
+            f"`{report.generalization_gap['reference_pass_rate']:+.1%}`",
+            "",
+            "## Accepted lineage",
+            "",
+            "| Round | Module | Value | Candidate | Train pass | Missing events |",
+            "|---|---|---|---|---:|---:|",
+        ]
+    )
+    for round_row in report.rounds:
+        selected_id = round_row.get("selected_candidate_id")
+        if selected_id is None:
+            lines.append(
+                f"| {round_row['round']} | - | - | no bounded patch | - | - |"
+            )
+            continue
+        entry = report.archive[selected_id]
+        metrics = entry["train_metrics"]
+        lines.append(
+            f"| {round_row['round']} | `{entry['module']}` | `{entry['value']}` | "
+            f"`{selected_id}` | {metrics['pass_rate']:.1%} | "
+            f"{metrics['missing_capability_events']:.0f} |"
+        )
+
+    residual = report.residual_holdout_faults
+    lines.extend(
+        [
+            "",
+            "## Residual holdout failures",
+            "",
+            f"- Failed cases: `{residual['failed_case_count']}`",
+            "",
+            "| Fault | Count | Missing capability | Count |",
+            "|---|---:|---|---:|",
+        ]
+    )
+    fault_counts = residual.get("fault_counts", {})
+    missing_counts = residual.get("missing_capability_counts", {})
+    max_len = max(len(fault_counts), len(missing_counts), 1)
+    faults = list(fault_counts.items())
+    missing = list(missing_counts.items())
+    for index in range(max_len):
+        fault = f"`{faults[index][0]}`" if index < len(faults) else ""
+        fault_count = faults[index][1] if index < len(faults) else ""
+        capability = f"`{missing[index][0]}`" if index < len(missing) else ""
+        missing_count = missing[index][1] if index < len(missing) else ""
+        lines.append(f"| {fault} | {fault_count} | {capability} | {missing_count} |")
+
+    lines.extend(
+        [
+            "",
+            "## Boundary",
+            "",
+            "- Deterministic capability-contract replay; not a live model run.",
+            "- Contract probes are reference-inspired, not official public benchmarks.",
+            "- Education cases are expert-authored rubric simulations, not real learners.",
+            "- Selection never reads the holdout; holdout is reported only after evolution.",
+            "- This is not HarnessForge reproduction and does not evolve a neural policy.",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
 def save_harness_architecture_report(
     report: HarnessArchitectureReport,
     root: str | Path,
@@ -761,4 +1284,17 @@ def save_harness_architecture_report(
     md_path = output_root / f"harness-architecture-{report.report_id}.md"
     atomic_write_json(json_path, report.to_dict())
     md_path.write_text(render_harness_architecture_report(report), encoding="utf-8")
+    return json_path, md_path
+
+
+def save_harness_evolution_report(
+    report: HarnessEvolutionExperimentReport,
+    root: str | Path,
+) -> tuple[Path, Path]:
+    output_root = Path(root)
+    output_root.mkdir(parents=True, exist_ok=True)
+    json_path = output_root / f"harness-evolution-{report.report_id}.json"
+    md_path = output_root / f"harness-evolution-{report.report_id}.md"
+    atomic_write_json(json_path, report.to_dict())
+    md_path.write_text(render_harness_evolution_report(report), encoding="utf-8")
     return json_path, md_path

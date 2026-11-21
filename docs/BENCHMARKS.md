@@ -33,6 +33,50 @@ This is deterministic capability-contract replay, not a live model benchmark and
 not evidence about real learners.  See
 [`HARNESS_EVOLUTION.md`](HARNESS_EVOLUTION.md) for fault attribution and limits.
 
+## 0.1 Harness-only evolution benchmark
+
+v0.34.2 adds a train/holdout version of the architecture-only RSI benchmark.  It
+uses:
+
+```text
+train:   20 education + 18 reference probes = 38
+holdout: 10 education + 12 reference probes = 22
+```
+
+The 12 new holdout cases are immutable local probes; they are not official
+ToolHop/API-Bank/SearchQA samples.  Candidate selection reads train failures
+only.  The holdout is scored after selection.
+
+```bash
+evo-harness harness-evolve \
+  --rounds 6 \
+  --population-size 3 \
+  --report-root ./.evo/harness_evolution \
+  --save
+```
+
+| Split | Candidate | Pass | Education | Reference probes | Unsafe direct |
+|---|---|---:|---:|---:|---:|
+| train | baseline | 0.0% | 0.0% | 0.0% | 100.0% |
+| train | final | 50.0% | 35.0% | 66.7% | 0.0% |
+| holdout | baseline | 0.0% | 0.0% | 0.0% | 100.0% |
+| holdout | final | 45.5% | 30.0% | 58.3% | 0.0% |
+
+The six-round budget produces a train lift of `+50.0 pt` and a holdout lift of
+`+45.5 pt`.  It is therefore not merely train leakage in this deterministic
+setup.  The residual failures come from missing:
+
+```text
+memory.mastery_decay       7 cases
+planning.delayed_check     6 cases
+action.loop_guard          5 cases
+planning.prerequisite_gate 1 case
+```
+
+With `--rounds 10`, the deterministic contract suite reaches 100% on both train
+and holdout.  That means the evolved architecture exposes all required pathways;
+it does **not** mean a live model improved or that real students learned better.
+
 ## Paired significance audit
 
 `benchmark compare` now pairs results by `item_id` and reports whether an

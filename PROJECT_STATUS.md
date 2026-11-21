@@ -1043,3 +1043,40 @@ is not yet an approved live tutoring graph configuration.
 Boundary: statistical audit does not turn the deterministic harness-only
 benchmark into a live model benchmark, and it does not make HotpotQA n=10
 naive-ReAct evidence production-grade.
+
+## v0.34.2 Architecture-Only Evolution Benchmark
+
+- Implemented a train/holdout architecture-only evolution loop inspired by the
+  paper's harness-customization direction:
+  1. score train failures;
+  2. attribute missing capabilities to Planning / Action / Memory;
+  3. branch one bounded patch per module;
+  4. replay branches on train only;
+  5. select by pass rate, unsafe direct answers, missing events and complexity;
+  6. archive stable candidate ids and rejected branches;
+  7. score holdout only after selection.
+- Added deterministic suite-stratified splitting:
+  - train: `20 education + 18 reference probes = 38`;
+  - holdout: `10 education + 12 reference probes = 22`.
+- Added 12 held-out local contract probes.  They are not official
+  ToolHop/API-Bank/SearchQA data.
+- Added residual attribution from still-missing execution capabilities instead of
+  blindly copying baseline-only fault labels.
+- Added `harness-evolve` CLI and train/holdout JSON/Markdown reports.
+- Six-round, three-branch result:
+  - train: `0% -> 50.0%`;
+  - holdout: `0% -> 45.5%`;
+  - unsafe direct answer: `100% -> 0%` on both splits.
+- Six-round residual holdout gaps:
+  - `memory.mastery_decay`: 7 cases;
+  - `planning.delayed_check`: 6 cases;
+  - `action.loop_guard`: 5 cases;
+  - `planning.prerequisite_gate`: 1 case.
+- Ten-round result: deterministic local contract suite reaches 100% on train and
+  holdout, meaning required architecture pathways are covered, not that a live
+  model improved.
+- Added 2 tests; current regression: 190 passed.
+
+Boundary: deterministic architecture-contract replay only.  No live model, no
+official public benchmark, no real-student evidence, no policy co-evolution, no
+neural training, and no HarnessForge reproduction claims.

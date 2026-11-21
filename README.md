@@ -84,6 +84,12 @@ ToolHop、API-Bank 或 SearchQA 数据集。
 scaffold 解决误解、保持和迁移；RSI 最终应选择同时覆盖两者的架构，而不是笼统地
 “加模块”。完整边界见 [`docs/HARNESS_EVOLUTION.md`](docs/HARNESS_EVOLUTION.md)。
 
+v0.34.2 又把静态候选面升级成 train/holdout 架构自进化：6 轮、每轮 3 个 bounded
+branch，候选只读 train 失败，holdout 在选择后才评分。结果是 train `0% -> 50%`，
+holdout `0% -> 45.5%`。剩余缺口集中在 `mastery_decay`、`delayed_check`、
+`loop_guard` 和 `prerequisite_gate`。把预算扩到 10 轮后，local contract suite
+train/holdout 都到 100%，但这仍是架构通路覆盖，不是 live model 质量。
+
 详细的业务定位、北极星指标、实验边界和失败模式见
 [`docs/PRODUCT_POSITIONING.md`](docs/PRODUCT_POSITIONING.md)。
 联合演化的完整边界见
@@ -97,6 +103,33 @@ Graph checkpoint/resume、失败归因、模型路由、成本控制、RAG 证�
 独立的功能堆叠。
 
 ## 版本记录
+
+### v0.34.2 Architecture-Only Evolution Benchmark
+
+1. Implemented the paper's architecture-direction loop without policy
+   co-evolution:
+   train-failure attribution -> bounded Planning/Action/Memory branches ->
+   train replay -> selection -> archive -> post-selection holdout scoring.
+2. Added a deterministic suite-stratified split:
+   train `20 education + 18 probes = 38`; holdout
+   `10 education + 12 probes = 22`.
+3. Added 12 held-out reference-inspired contract probes.  They are not official
+   ToolHop/API-Bank/SearchQA samples.
+4. Added candidate archive, rejected branches, stable architecture ids, and
+   per-round selection audit.
+5. Added residual holdout failure attribution based on still-missing execution
+   capabilities, not baseline-only labels.
+6. Six-round result: train `0% -> 50%`; holdout `0% -> 45.5%`.  Remaining
+   missing capabilities were `mastery_decay` (7), `delayed_check` (6),
+   `loop_guard` (5), and `prerequisite_gate` (1).
+7. Ten-round result: deterministic local contract suite reaches train and
+   holdout `100%`, but this is not a live-model quality claim.
+8. Added `evo-harness harness-evolve --save` and train/holdout report rendering.
+9. Boundary: deterministic capability-contract replay; no live model benchmark,
+   no official public benchmark, no real-student evidence, and no HarnessForge
+   reproduction.
+
+Current regression: 190 tests passed.
 
 ### v0.34 Harness-Only Architecture Evolution
 
