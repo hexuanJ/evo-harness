@@ -1167,3 +1167,44 @@ neural-training claim, or HarnessForge reproduction claim.
 Boundary: n=8 live ablation is mechanism evidence, not a new SOTA claim.  The
 education mastery suite remains expert-authored and is not real-student
 evidence.
+
+## v0.35 Governed RSI Layer
+
+- Added `evo_harness/rsi_governance.py` as a deterministic governance layer for
+  harness-only self-evolution.
+- Added HarnessEvolve-inspired reference-guided diagnosis:
+  - deterministic reference/failed contract traces;
+  - first semantic divergence as the root signal;
+  - failure-family clustering with singleton preservation;
+  - missing reference trajectories fail closed.
+- Added HarnessEvolve-inspired quality and performance gates:
+  - reject evaluator / rubric / case / source / prompt / policy-model surfaces;
+  - reject protected-literal leakage, prompt bloat and patch bloat;
+  - require current-batch improvement;
+  - reject protected-metric regression on the current or recent batches.
+- Added Harmony-Harness-inspired factorized evolution:
+  - every patch is tagged `general` or `environment_specific`;
+  - benchmark-specific facts are rejected in `general` scope;
+  - augmented Chebyshev selection keeps pass rate, unsafe-direct rate,
+    education/reference coverage and complexity as separate objectives;
+  - accepted snapshots retain lineage and audit scores;
+  - evaluator digest guards detect mutation.
+- Added `evo-harness governed-rsi` with train-only selection and holdout-last
+  scoring.
+- Standard partition result:
+  - train `38` cases: baseline pass `0.0%`, unsafe direct `100.0%`;
+  - selected pass `100.0%`, unsafe direct `0.0%`;
+  - holdout `22` cases: baseline pass `0.0%`, unsafe direct `100.0%`;
+  - selected pass `100.0%`, unsafe direct `0.0%`;
+  - holdout-train pass gap: `0.0%`.
+- Accepted lineage:
+  1. `planning.misconception_first + action.grounded_evidence + memory.provenance_terms`;
+  2. `planning.task_decomposition + action.hint_ladder + memory.mastery_decay`;
+  3. `planning.delayed_check + action.schema_preflight`;
+  4. `planning.prerequisite_gate + action.loop_guard`.
+- Added 15 governance tests; current regression: 209 passed.
+
+Boundary: deterministic architecture-contract replay.  This is a paper-inspired
+adaptation, not a HarnessForge / HarnessEvolve / Harmony Harness reproduction.
+It is not a live-model result, official public-benchmark result, neural-training
+result, policy co-evolution result, or real-student result.

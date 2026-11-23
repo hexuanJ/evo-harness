@@ -84,6 +84,26 @@ ToolHop、API-Bank 或 SearchQA 数据集。
 scaffold 解决误解、保持和迁移；RSI 最终应选择同时覆盖两者的架构，而不是笼统地
 “加模块”。完整边界见 [`docs/HARNESS_EVOLUTION.md`](docs/HARNESS_EVOLUTION.md)。
 
+v0.35 把 RSI 治理层升级为三篇 harness 自进化论文的工程适配：HarnessForge 提供
+bounded `Planning / Action / Memory` 候选面；HarnessEvolve 提供 reference-trace
+首次分歧诊断、failure-family clustering、quality gate 和 anti-forgetting
+performance gate；Harmony Harness 提供 general / environment-specific scope
+隔离与 Chebyshev 多目标选择。它仍然不是论文复现，也不做 policy co-evolution。
+
+| Governed RSI arm | Split | Pass | Unsafe direct |
+|---|---:|---:|---:|
+| Baseline direct | train 38 | 0.0% | 100.0% |
+| Governed selected | train 38 | **100.0%** | **0.0%** |
+| Baseline direct | holdout 22 | 0.0% | 100.0% |
+| Governed selected | holdout 22 | **100.0%** | **0.0%** |
+
+这里的通用 probes 仍是本地 reference-inspired contract cases，不是官方
+ToolHop / API-Bank / SearchQA；结果也不代表 live model 质量提升。Governed RSI
+的价值在于：候选必须先过首次分歧归因、泄漏 / prompt-bloat / forbidden-surface
+质量门、通用性范围门、当前批与近期批性能门，然后才进入多目标快照池；holdout
+只在选择结束后评分。完整边界见
+[`docs/RSI_GOVERNANCE.md`](docs/RSI_GOVERNANCE.md)。
+
 v0.34.2 又把静态候选面升级成 train/holdout 架构自进化：6 轮、每轮 3 个 bounded
 branch，候选只读 train 失败，holdout 在选择后才评分。结果是 train `0% -> 50%`，
 holdout `0% -> 45.5%`。剩余缺口集中在 `mastery_decay`、`delayed_check`、

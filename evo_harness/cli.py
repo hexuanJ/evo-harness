@@ -113,6 +113,11 @@ from .rsi import (
     render_rsi_report,
     save_rsi_report,
 )
+from .rsi_governance import (
+    analyze_governed_architecture_files,
+    render_governed_architecture_report,
+    save_governed_architecture_report,
+)
 from .skills import SkillRegistry
 from .tools import default_registry
 
@@ -772,6 +777,40 @@ def harness_architecture_evolution(
         md_path = Path("<stdout>")
     print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2, default=str))
     print(f"\n{render_harness_evolution_report(report)}")
+    if save:
+        print(f"JSON report: {json_path}")
+        print(f"Markdown report: {md_path}")
+
+
+def governed_rsi_benchmark(
+    education_cases_path: Path,
+    train_contract_path: Path,
+    holdout_contract_path: Path,
+    rounds: int,
+    population_size: int,
+    split_ratio: float,
+    improvement_margin: float,
+    tolerance: float,
+    report_root: Path,
+    save: bool,
+) -> None:
+    report = analyze_governed_architecture_files(
+        education_cases_path,
+        train_contract_path,
+        holdout_contract_path,
+        rounds=rounds,
+        population_size=population_size,
+        split_ratio=split_ratio,
+        improvement_margin=improvement_margin,
+        tolerance=tolerance,
+    )
+    if save:
+        json_path, md_path = save_governed_architecture_report(report, report_root)
+    else:
+        json_path = Path("<stdout>")
+        md_path = Path("<stdout>")
+    print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2, default=str))
+    print(f"\n{render_governed_architecture_report(report)}")
     if save:
         print(f"JSON report: {json_path}")
         print(f"Markdown report: {md_path}")
@@ -1991,6 +2030,41 @@ def main() -> None:
         help="Save JSON and Markdown reports",
     )
 
+    governed_rsi_parser = sub.add_parser(
+        "governed-rsi",
+        help="Run governed harness-only RSI with quality, scope and performance gates",
+    )
+    governed_rsi_parser.add_argument(
+        "--education-cases",
+        default="./evals/mastery_fidelity/cases-v1.jsonl",
+    )
+    governed_rsi_parser.add_argument(
+        "--train-contract-cases",
+        default="./evals/harness_evolution/reference_contract_cases-v1.jsonl",
+    )
+    governed_rsi_parser.add_argument(
+        "--holdout-contract-cases",
+        default="./evals/harness_evolution/reference_contract_cases-v2-holdout.jsonl",
+    )
+    governed_rsi_parser.add_argument("--rounds", type=int, default=6)
+    governed_rsi_parser.add_argument("--population-size", type=int, default=3)
+    governed_rsi_parser.add_argument("--split-ratio", type=float, default=0.67)
+    governed_rsi_parser.add_argument(
+        "--improvement-margin",
+        type=float,
+        default=0.0,
+    )
+    governed_rsi_parser.add_argument("--tolerance", type=float, default=0.0)
+    governed_rsi_parser.add_argument(
+        "--report-root",
+        default="./.evo/governed_rsi",
+    )
+    governed_rsi_parser.add_argument(
+        "--save",
+        action="store_true",
+        help="Save JSON and Markdown reports",
+    )
+
     tutor_parser = sub.add_parser(
         "tutor",
         help="Run one education tutoring turn with memory, RAG and online monitor",
@@ -2983,6 +3057,23 @@ def main() -> None:
                 rounds=args.rounds,
                 population_size=args.population_size,
                 train_ratio=args.train_ratio,
+                report_root=Path(args.report_root).resolve(),
+                save=args.save,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            parser.error(str(exc))
+
+    if args.command == "governed-rsi":
+        try:
+            governed_rsi_benchmark(
+                education_cases_path=Path(args.education_cases).resolve(),
+                train_contract_path=Path(args.train_contract_cases).resolve(),
+                holdout_contract_path=Path(args.holdout_contract_cases).resolve(),
+                rounds=args.rounds,
+                population_size=args.population_size,
+                split_ratio=args.split_ratio,
+                improvement_margin=args.improvement_margin,
+                tolerance=args.tolerance,
                 report_root=Path(args.report_root).resolve(),
                 save=args.save,
             )
