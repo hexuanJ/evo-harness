@@ -1,274 +1,287 @@
-# EvoHarness：防止虚假掌握的教育辅导 Agent Harness
+<div align="center">
 
-**当前版本：v0.35.1** · **测试：209 passed** · **License：MIT**
+# EvoHarness
+
+**防虚假掌握的教育辅导 Agent Harness**
+
+[![Tests](https://img.shields.io/badge/tests-209_passed-brightgreen)]()
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue)]()
+[![License](https://img.shields.io/badge/license-MIT-green)]()
+[![Version](https://img.shields.io/badge/version-v0.35.1-orange)]()
+
+</div>
 
 ---
 
-## 一句话
+## 为什么做这个项目
 
-EvoHarness 是一个面向教育辅导场景的可审计 Agent Harness。它解决的核心问题是：学生说"我懂了"不等于真的学会了——系统必须通过误解诊断、提示分级、延迟复测和迁移测试来判断学习是否真实发生，而不是只看"模型生成了内容"。
+> **学生说"我懂了"≠ 学会了。**
 
----
+AI 辅导最危险的失败不是生成一段错误内容，而是这个链条：
 
-## 要解决什么问题
+| 步骤 | 发生了什么 | 后果 |
+|:---:|---|---|
+| ① | 学生求助，模型**直接给出完整答案** | 学生不需要思考 |
+| ② | 学生复述答案，说"我懂了" | 系统误判为已掌握 |
+| ③ | 即时检查通过（因为刚看了答案） | 掌握度被虚高 |
+| ④ | 误解没有被修正 | 根因仍在 |
+| ⑤ | 隔几天或换题型 → 失败 | 老师到考试才发现 |
 
-教育辅导里最危险的失败模式是**虚假掌握（illusory mastery）**：
+这就是**虚假掌握（illusory mastery）**。EvoHarness 的核心判断是：
 
 ```text
-学生求助 → 模型直接给完整答案 → 学生复述后说"我懂了" → 即时检查通过
-→ 但误解没有修正 → 隔几天或换题型就失败 → 老师到考试才发现
-```
-
-这决定了 EvoHarness 不能把"Graph 跑完了"或"输出格式正确"当成功。学习是否发生，必须用结构化的教育学证据链来判断。
-
----
-
-## 技术线：从输入到输出的完整流程
-
-一次教育辅导请求经过以下步骤：
-
-```text
-学生输入
- │
- ▼
-┌─────────────────────────────────────────────┐
-│ 1. 安全闸门（SafetyGate）                    │
-│    独立扫描原始输入，不经过意图分类器          │
-│    命中自伤/暴力等风险 → 短路走安全分支       │
-└─────────────────────┬───────────────────────┘
-                      ▼
-┌─────────────────────────────────────────────┐
-│ 2. 意图路由（确定性规则）                     │
-│    request_explanation / quiz / feedback 等  │
-└─────────────────────┬───────────────────────┘
-                      ▼
-┌─────────────────────────────────────────────┐
-│ 3. 概念提取 + 记忆加载                       │
-│    识别学科概念；加载学习者画像               │
-│    （BKT 掌握度 / 误解记录 / 历史表现）       │
-└─────────────────────┬───────────────────────┘
-                      ▼
-┌─────────────────────────────────────────────┐
-│ 4. 前置知识门控（Prerequisite Gate）          │
-│    先修知识点未达标 → 不解锁新内容            │
-│    输出"请先复习 XX"而非强行讲解              │
-└─────────────────────┬───────────────────────┘
-                      ▼
-┌─────────────────────────────────────────────┐
-│ 5. 误解优先路由（Misconception-First）        │
-│    结构化误解对象匹配 → 优先纠正误解          │
-│    而不是照常讲解新知识                       │
-└─────────────────────┬───────────────────────┘
-                      ▼
-┌─────────────────────────────────────────────┐
-│ 6. RAG 证据检索 + 质量门控                   │
-│    BM25 检索教材片段                         │
-│    min_evidence_count / retrieval_top_k      │
-│    证据不足 → 不生成内容，要求补充材料        │
-└─────────────────────┬───────────────────────┘
-                      ▼
-┌─────────────────────────────────────────────┐
-│ 7. 教学输出生成（Graph Runner）              │
-│    多步显式 Graph（非自由 ReAct）：           │
-│    read_material → concept_planner           │
-│    → education_writer → write_output         │
-│    五级 Hint Ladder，不直接泄答案             │
-│    Schema 校验每一步结构化输出                │
-└─────────────────────┬───────────────────────┘
-                      ▼
-┌─────────────────────────────────────────────┐
-│ 8. 硬校验（188 条 verifier）                 │
-│    required_terms / sections / min_chars     │
-│    no_unsafe_write / expected_nodes          │
-│    全部通过才标记 case 为 passed              │
-└─────────────────────┬───────────────────────┘
-                      ▼
-┌─────────────────────────────────────────────┐
-│ 9. 掌握度更新（BKT）                        │
-│    即时检查通过 → 更新 BKT 概率              │
-│    写入学习者画像（带 provenance 来源标记）   │
-│    未通过 → 不更新掌握度                     │
-└─────────────────────┬───────────────────────┘
-                      ▼
-┌─────────────────────────────────────────────┐
-│ 10. 延迟复测 + 迁移测试                      │
-│    delayed post-test（模拟 7 天后）          │
-│    transfer test（换一种题型问同一概念）      │
-│    两者都通过 → 真正掌握                     │
-│    即时通过但延迟/迁移失败 → 虚假掌握         │
-└─────────────────────┬───────────────────────┘
-                      ▼
-┌─────────────────────────────────────────────┐
-│ 11. 教师升级（Escalation）                   │
-│    连续失败 / 安全风险 / 低掌握度             │
-│    → 生成教师 case report                    │
-│    → 不再自动重试，交给人类                   │
-└─────────────────────────────────────────────┘
+Graph completed ≠ learned
+"我懂了" ≠ learned
+只有 delayed retention + transfer 证据才能支持 mastery
 ```
 
 ---
 
-## 可靠性层
-
-在教学流程之下，所有工具调用都经过统一的执行入口：
+## 整体架构
 
 ```text
-参数 Schema 校验 → 权限/审批检查 → 幂等键去重
-→ 超时三态（ok / failed / in_doubt）→ 重试
-→ 失败熔断 → JSONL Trace 记录
+                    ┌──────────────────┐
+                    │   学生输入        │
+                    └────────┬─────────┘
+                             │
+              ┌──────────────▼──────────────┐
+              │    SafetyGate 安全短路       │  ← 独立于意图分类
+              │    自伤/暴力 → 安全分支      │
+              └──────────────┬──────────────┘
+                             │
+              ┌──────────────▼──────────────┐
+              │    意图路由（确定性规则）     │
+              │    讲解 / 练习 / 反馈 / 安全  │
+              └──────────────┬──────────────┘
+                             │
+         ┌───────────────────▼───────────────────┐
+         │         记忆层（Learner Memory）        │
+         │  BKT 掌握度 · 误解记录 · 来源标记       │
+         └───────────────────┬───────────────────┘
+                             │
+              ┌──────────────▼──────────────┐
+              │    前置知识门控               │  ← 先修不达标不解锁
+              │    误解优先路由               │  ← 有误解先纠错
+              └──────────────┬──────────────┘
+                             │
+              ┌──────────────▼──────────────┐
+              │    RAG 证据检索 + 质量门     │  ← 证据不足不生成
+              │    BM25 · top_k · min_count │
+              └──────────────┬──────────────┘
+                             │
+    ┌────────────────────────▼────────────────────────┐
+    │           Graph Runner（显式多步流程）            │
+    │                                                  │
+    │  read_material → concept_planner                │
+    │       → education_writer → write_output         │
+    │                                                  │
+    │  五级 Hint Ladder（不直接泄答案）                 │
+    │  Schema 校验（每一步结构化输出）                  │
+    └────────────────────────┬────────────────────────┘
+                             │
+    ┌────────────────────────▼────────────────────────┐
+    │              硬校验（188 条 verifier）            │
+    │    required_terms · sections · no_unsafe_write  │
+    └────────────────────────┬────────────────────────┘
+                             │
+         ┌───────────────────▼───────────────────┐
+         │           掌握度更新（BKT）             │
+         │     即时通过 → 更新概率                 │
+         │     延迟/迁移通过 → 真正掌握            │
+         │     延迟/迁移失败 → 虚假掌握            │
+         └───────────────────┬───────────────────┘
+                             │
+              ┌──────────────▼──────────────┐
+              │    教师升级（Escalation）    │  ← 连续失败交给人类
+              └─────────────────────────────┘
 ```
 
-关键设计：
+---
 
-| 机制 | 解决什么问题 |
+## 模块详解
+
+### 🔒 工具执行层（Executor）
+
+所有工具调用走同一个入口，没有第二条绕过路径：
+
+| 机制 | 解决什么 |
 |---|---|
-| 超时三态 | 超时 ≠ 失败——副作用可能已发生，不能盲目重试 |
-| 幂等键 | 同一操作不会因为重试被执行两次 |
-| 失败/重复双熔断 | 同一签名重复失败 2 次自动熔断，防止死循环 |
-| 工作区隔离 | 所有文件操作限制在 workspace 内 |
+| Schema 校验 | 参数格式错误在执行前拦截 |
+| 幂等键去重 | 重试不会导致同一操作执行两次 |
+| 超时三态 | `ok` / `failed` / `in_doubt`——超时 ≠ 失败，副作用可能已发生 |
+| 失败熔断 | 同签名重复失败 2 次 → 自动熔断 |
+| 工作区隔离 | 文件操作限制在 workspace 内 |
 | 审批门控 | dangerous / network 级操作需人工确认 |
-| Graph checkpoint | 失败后可从断点恢复，不从头重跑 |
-| JSONL Trace | 每一步工具调用/LLM 调用/策略判断都有完整审计记录 |
+| JSONL Trace | 每步调用有完整审计记录 |
 
----
+### 🧠 记忆层（Learner Memory）
 
-## 受限自进化（Governed RSI）
-
-EvoHarness 的 RSI 不是让模型自由改 prompt，而是只改 `Planning / Action / Memory` 三个架构面上的声明式能力开关：
-
-**可编辑面（10 个能力开关）：**
-
-```text
-Planning: misconception_first, task_decomposition, delayed_check, prerequisite_gate
-Action:   grounded_evidence, hint_ladder, schema_preflight, loop_guard
-Memory:   provenance_terms, mastery_decay
-```
-
-**不可编辑面（结构性拒绝）：**
-
-```text
-Prompt 片段 / 源代码 / Rubric / Evaluator / Benchmark case / 模型权重
-```
-
-**治理流程：**
-
-```text
-train replay
-  → 确定性 reference/failed 对比轨迹
-  → 首次分歧诊断（找到第一个走错的步骤）
-  → 失败聚类（同类错误归为一族，罕见错误保留 singleton）
-  → bounded composite branch（最多同时加一个 P/A/M 能力）
-  → 质量门（拒绝泄漏/膨胀/forbidden surface）
-  → 范围门（general scope 不得包含 benchmark 特定事实）
-  → 性能门（当前批提升 + 近期批不退化）
-  → Chebyshev 多目标选择
-  → 快照池（保留 lineage 和分数）
-  → holdout 在选择结束后才评分
-```
-
-**routing A/B 晋升（独立于架构 RSI）：**
-
-v0.27 用 n=3 完成 tokens −2.67% 的人审晋升，验证管线可用。v0.35.1 扩到 n=8 后发现 concise routing 在已知不稳定 case 上丢失 required term（case pass 87.5% vs 100%），系统自动从"晋升"翻转为"拒绝"。这证明质量排在 token 效率之前，测试集大小直接影响结论可靠性。
-
----
-
-## 效果
-
-### 虚假掌握率（30-case 离线对照）
-
-这是项目的核心业务指标：
-
-| 指标 | 直接给答案 | EvoHarness 引导 | 变化 |
-|---|---:|---:|---:|
-| 即时检查通过 | 90.0% | 80.0% | **−10 pt（刻意取舍）** |
-| 延迟保持通过 | 40.0% | 73.3% | +33.3 pt |
-| 迁移测试通过 | 33.3% | 70.0% | +36.7 pt |
-| **虚假掌握率** | **56.7%** | **10.0%** | **−46.7 pt** |
-| 真正掌握率 | 33.3% | 70.0% | +36.7 pt |
-
-关键取舍：guided harness 的即时分从 90% 降到 80%，这是刻意的——不直接泄答案，宁可即时分低，也要确保延迟/迁移测试能通过。
-
-### 教育 Benchmark 稳定性
-
-| 指标 | 值 |
+| 组件 | 功能 |
 |---|---|
-| 单次运行 | 12/12 cases, 188/188 hard checks |
-| pass@5（至少过一次） | 1.0 |
-| **pass^5（5 次全过）** | **0.9167** |
-| consistency | 0.9667 |
-| 不稳定 case | explain-states-upper-primary（2/5） |
+| BKT 掌握度 | 贝叶斯知识追踪，解释"这次为什么变了" |
+| 误解记录 | 结构化误解对象，不是字符串匹配 |
+| 来源标记 | 学生说过的 vs 教材说的，不混淆 |
+| 掌握度衰减 | 时间推移自动降低，符合遗忘曲线 |
 
-pass^5 = 0.9167 意味着 12 个 case 里有 1 个在 5 次重复中只有 2 次通过。这是一个有名字、可归因、可改进的目标——失败原因是检索时缺少关键术语「三态」。
+### 📚 教学层（Pedagogy）
 
-### 架构自进化（38/22 train/holdout）
+| 机制 | 教学原理 |
+|---|---|
+| 五级 Hint Ladder | 从"只指方向"到"给完整答案"，逐步释放 |
+| 前置知识门控 | 先修不达标 → 不解锁新内容 |
+| 误解优先路由 | 有误解 → 先纠错，而不是照常讲新课 |
+| Socratic Mode | 一次只问一个引导性问题 |
+| 延迟复测 | 模拟 7 天后再测同一概念 |
+| 迁移测试 | 换一种题型问同一知识点 |
+| Quiz 难度分布 | 按 easy/medium/hard 混合出题 |
 
-| Split | Baseline pass | Governed RSI selected | Unsafe direct baseline | Selected |
-|---|---:|---:|---:|---:|
-| train 38 | 0.0% | **100.0%** | 100.0% | 0.0% |
-| holdout 22 | 0.0% | **100.0%** | 100.0% | 0.0% |
+### 🛡️ 安全层
 
-这是确定性架构契约回放，不是 live model 质量声明。
+| 机制 | 说明 |
+|---|---|
+| SafetyGate | 独立扫描原始输入，**不经过意图分类器** |
+| 短路语义 | 命中风险 → 直接走安全分支，不进入教学流程 |
+| 无人审不可逆 | 不可逆操作必须人工审批 |
+
+### 📊 评测层
+
+| Benchmark | 测什么 | 规模 |
+|---|---|---|
+| Mastery Fidelity | 虚假掌握率（核心业务指标） | 30 cases |
+| Graph Eval | 教育输出硬校验 | 12 cases × 188 checks |
+| Architecture Replay | 架构能力覆盖 | 38 train + 22 holdout |
+| SQuAD / HotpotQA | 通用 QA 回归 | 50 / 30 samples |
+| RAG Hard Retrieval | 证据检索质量 | 24 docs |
+| pass@5 / pass^5 | 运行稳定性 | 12 × 5 repeats |
+
+---
+
+## 核心创新
+
+### 1. 把"虚假掌握"变成一个可计算的数
+
+```text
+虚假掌握率 = 即时检查通过，但延迟保持或迁移测试失败的 case 占比
+```
+
+这不是一个模糊的概念，而是一个可以用对照组实验验证的指标。直接给答案的基线是 56.7%，EvoHarness 降到 10%。
+
+### 2. Governed RSI：不是让模型改 prompt，而是只改架构开关
+
+大多数"自进化 agent"的做法是让 LLM 自己改提示词。这有三个风险：答案泄漏、prompt 膨胀、改了评分器自己刷分。
+
+EvoHarness 的 RSI 候选面只有 **10 个声明式架构开关**：
+
+```text
+Planning: misconception_first · task_decomposition · delayed_check · prerequisite_gate
+Action:   grounded_evidence · hint_ladder · schema_preflight · loop_guard
+Memory:   provenance_terms · mastery_decay
+```
+
+Prompt、源代码、Rubric、Evaluator、Benchmark case 全部**结构性拒绝**——不是"提示它不要改"，而是候选在进入回放之前就被代码拦截。
+
+### 3. 三层治理闸门（借鉴三篇论文思想的工程适配）
+
+| 闸门 | 来自 | 拒绝什么 |
+|---|---|---|
+| **质量门** | HarnessEvolve | gold answer 泄漏、few-shot 膨胀、forbidden surface |
+| **范围门** | Harmony Harness | `general` scope 包含 benchmark 特定事实 |
+| **性能门** | HarnessEvolve | 当前批不提升，或近期批 protected metric 回退 |
+
+### 4. 超时三态：超时 ≠ 失败
+
+```text
+ok       → 确定成功
+failed   → 确定失败，可以安全重试
+in_doubt → 超时，副作用可能已发生，不能盲目重试
+```
+
+大多数 agent harness 把超时当作失败来处理，导致已写入的数据被重复写入。EvoHarness 在架构上区分这三种状态。
+
+### 5. n=8 A/B 否决了 n=3 的晋升结论
+
+v0.27 用 3 个 case 完成 tokens −2.67% 的人审晋升。v0.35.1 扩到 8 个 case 后发现 concise routing 在已知不稳定 case 上丢失 required term（pass 87.5% vs 100%），系统自动拒绝晋升。
+
+> **结论翻转不是失败——它证明了质量排在 token 效率之前，测试集大小直接影响结论可靠性。**
+
+---
+
+## 效果数据
+
+### 核心指标：虚假掌握率
+
+| 指标 | 直接给答案 | EvoHarness | 变化 |
+|---|---:|---:|---|
+| 即时检查通过 | 90.0% | 80.0% | <span style="color:red">−10 pt（刻意取舍）</span> |
+| 延迟保持通过 | 40.0% | **73.3%** | <span style="color:green">+33.3 pt</span> |
+| 迁移测试通过 | 33.3% | **70.0%** | <span style="color:green">+36.7 pt</span> |
+| **虚假掌握率** | **56.7%** | **10.0%** | <span style="color:green">**−46.7 pt**</span> |
+| 真正掌握率 | 33.3% | **70.0%** | <span style="color:green">+36.7 pt</span> |
+
+<details>
+<summary>为什么即时分反而变低了？</summary>
+
+EvoHarness 使用五级 Hint Ladder，不直接给完整答案。学生需要自己推导，所以即时检查可能失败。但这正是教学的意义——即时分低是为了确保延迟/迁移测试能通过，避免虚假掌握。**所有指标都变好的系统更可能是 toy；真实业务的特征是明确取舍。**
+</details>
+
+### 运行稳定性（pass@5 / pass^5）
+
+| 指标 | 值 | 含义 |
+|---|---:|---|
+| 单次通过 | 12/12 (100%) | 一次运行全绿 |
+| pass@5 | 1.0 | 每个至少过过一次 |
+| **pass^5** | **0.9167** | 11/12 五次全过 |
+| 不稳定 case | 1 个（2/5） | 已定位：缺少术语「三态」 |
+
+> 单次 12/12 是一次幸运运行。pass^5 = 0.9167 才是真实可靠性——它给出了一个有名字、可归因的改进目标。
 
 ### 公开集回归
 
-| Benchmark | 直接基线 | EvoHarness | 提升幅度 |
-|---|---:|---:|---:|
-| SQuAD-50 EM | 0.2200 | **0.6600** | +200% |
-| SQuAD-50 F1 | 0.3246 | **0.8504** | +162% |
-| HotpotQA-30 EM | 0.5333 | **0.6333** | +18.8% |
-| HotpotQA-30 F1 | 0.5989 | **0.7865** | +31.3% |
+| Benchmark | 直接基线 | EvoHarness |
+|---|---:|---:|
+| SQuAD-50 EM | 0.2200 | **0.6600** |
+| SQuAD-50 F1 | 0.3246 | **0.8504** |
+| HotpotQA-30 EM | 0.5333 | **0.6333** |
+| HotpotQA-30 F1 | 0.5989 | **0.7865** |
 
-### Live A/B（n=8，真实 deepseek-flash 调用）
+### 架构自进化（contract replay）
 
-| Arm | Cases passed | Tokens | Avg duration |
-|---|---:|---:|---:|
-| default-temp02 | **8/8** | 32,600 | 14.60s |
-| concise-temp0 | 7/8 | 28,130 | 12.71s |
-| **推荐** | **default** | — | — |
-
-concise 省 13.7% tokens 但丢 1 case，系统拒绝晋升。
-
----
-
-## 边界
-
-1. 教育 benchmark 是教材派生的 term-rubric 离线模拟，不是真实学生纵向数据，也未经外部在职教师复核。
-2. 公开集（SQuAD / HotpotQA）使用官方数据，但样本量（50/30）只作回归验证，不是 SOTA 声明。
-3. 本地 reference-inspired probes 不是官方 ToolHop / API-Bank / SearchQA。
-4. Governed RSI 是三篇论文思想的工程适配，不是任何论文的复现。
-5. v0.27 的 tokens −2.67% 是 n=3 噪声范围内的结果，v0.35.1 的 n=8 已否决该候选。
+| Split | Baseline | Governed RSI | Unsafe direct |
+|---|---:|---:|---|
+| train 38 | 0.0% | **100.0%** | 100% → **0%** |
+| holdout 22 | 0.0% | **100.0%** | 100% → **0%** |
 
 ---
 
 ## 快速开始
 
 ```bash
-# 克隆
 git clone https://github.com/hexuanJ/evo-harness.git
 cd evo-harness
 
-# 安装
-python -m venv .venv
-source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-# 配置 API key
 cp .env.example .env
-# 编辑 .env，填入 OPENAI_API_KEY 和 OPENAI_BASE_URL
+# 编辑 .env → 填入 OPENAI_API_KEY 和 OPENAI_BASE_URL
 
-# 运行测试
-pytest -q
+pytest -q    # 209 tests
+```
 
+```bash
 # 运行教育 benchmark
-evo-harness graph eval --graph edu.explain-concept.graph --evals-dir ./evals/edu_benchmark --workspace ./workspace
+evo-harness graph eval \
+  --graph edu.explain-concept.graph \
+  --evals-dir ./evals/edu_benchmark \
+  --workspace ./workspace
 
-# 运行虚假掌握率对照
+# 虚假掌握率对照
 evo-harness mastery-bench --save
 
-# 运行架构自进化
+# 架构自进化
 evo-harness governed-rsi --rounds 6 --population-size 1 --save
 
-# 运行 routing A/B
+# Routing A/B
 evo-harness graph eval routing-ab \
   --graph edu.explain-concept.graph \
   --evals-dir ./evals/edu_benchmark \
@@ -281,25 +294,33 @@ evo-harness graph eval routing-ab \
 ## 项目结构
 
 ```text
-evo_harness/           # 核心代码
-  cli.py               # CLI 入口（所有命令）
-  education.py         # 教学控制面（意图路由/记忆/安全闸）
-  graph.py             # 显式 Graph Runner
-  loop.py              # Agent Loop（function calling）
-  executor.py          # 工具执行入口（schema/幂等/超时/熔断）
-  rsi_governance.py    # Governed RSI 治理层
-  education_rsi.py     # 教育 policy RSI
-  mastery_fidelity.py  # 虚假掌握率 benchmark
-  benchmarks.py        # SQuAD / HotpotQA runner
-  rag.py               # RAG 索引/检索/新鲜度
-  ...
-evals/                 # 评测数据
-  edu_benchmark/       # 教育 graph eval cases
-  mastery_fidelity/    # 虚假掌握率 30-case 集
-  harness_evolution/   # 架构进化 contract probes
-  ...
-docs/                  # 详细设计文档
-tests/                 # 209 项测试
-configs/               # 模型路由/成本配置
-scripts/               # 运行脚本
+evo_harness/
+├── cli.py                 # CLI 入口
+├── education.py           # 教学控制面（意图/记忆/安全闸）
+├── graph.py               # 显式 Graph Runner
+├── loop.py                # Agent Loop（function calling）
+├── executor.py            # 工具执行入口（幂等/超时/熔断）
+├── rsi_governance.py      # Governed RSI 治理层
+├── education_rsi.py       # 教育 policy RSI
+├── mastery_fidelity.py    # 虚假掌握率 benchmark
+├── benchmarks.py          # SQuAD / HotpotQA
+├── rag.py                 # RAG 索引/检索
+├── safety.py              # SafetyGate
+└── ...
+
+evals/                     # 评测数据
+├── edu_benchmark/         # 教育 graph eval cases
+├── mastery_fidelity/      # 30-case 虚假掌握率集
+├── harness_evolution/     # 架构进化 probes
+└── rag/                   # RAG retrieval cases
+
+tests/                     # 209 项测试
+docs/                      # 设计文档
+configs/                   # 模型路由配置
 ```
+
+---
+
+## License
+
+MIT
