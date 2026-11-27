@@ -1,8 +1,26 @@
+# Python
 __pycache__/
 *.py[cod]
+*.egg-info/
+build/
+dist/
 .venv/
-.env
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environment
+.env
+.env.*
+!.env.example
+*.log
+
+# Local state
 .evo/
+.codex/
+.agents/
+.DS_Store
+
+# Workspace runtime output
 workspace/output/*
 !workspace/output/.gitkeep

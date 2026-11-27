@@ -5,8 +5,8 @@
 Use for normal code and small text assets:
 
 ```text
-/home/xhjia/agent-harness-lab/evo-harness
-/home/xhjia/agent-harness-lab/vendor
+./
+~/agent-harness-lab/vendor
 ```
 
 ## Data disks

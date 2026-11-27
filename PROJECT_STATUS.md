@@ -20,7 +20,7 @@
 ## Commands
 
 ```bash
-cd /home/xhjia/agent-harness-lab/evo-harness
+cd ./
 source .venv/bin/activate
 pytest -q
 evo-harness --help

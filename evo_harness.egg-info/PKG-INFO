@@ -1,8 +1,0 @@
-Metadata-Version: 2.4
-Name: evo-harness
-Version: 0.1.0
-Summary: A minimal auditable self-improving agent harness
-Requires-Python: >=3.10
-Requires-Dist: httpx>=0.27.0
-Provides-Extra: dev
-Requires-Dist: pytest>=8.0.0; extra == "dev"

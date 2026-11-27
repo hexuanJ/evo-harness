@@ -56,7 +56,7 @@ Important JSONL events added in v0.9:
 Run:
 
 ```bash
-cd /home/xhjia/agent-harness-lab/evo-harness
+cd ./
 source .venv/bin/activate
 pytest -q
 ```

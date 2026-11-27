@@ -1,6 +1,6 @@
 # Vendor manifest
 
-System-disk location: `/home/xhjia/agent-harness-lab/vendor`.
+System-disk location: `~/agent-harness-lab/vendor`.
 
 | Repo | Purpose | Acquisition |
 |---|---|---|
