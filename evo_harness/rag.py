@@ -24,6 +24,7 @@ from .tools import Tool, ToolRegistry, ToolResult
 
 
 TOKEN_PATTERN = re.compile(r"[a-z0-9]+|[\u4e00-\u9fff]")
+CHINESE_CHAR = re.compile(r"[\u4e00-\u9fff]")
 HEADING_PATTERN = re.compile(r"^(?P<level>#{1,6})\s+(?P<title>.+?)\s*$")
 
 
@@ -38,6 +39,23 @@ def sha256_text(value: str) -> str:
 
 def tokenize(value: str) -> list[str]:
     return TOKEN_PATTERN.findall(value.lower())
+
+
+def tokenize_bigram(value: str) -> list[str]:
+    """Chinese bigram + English word tokenization.
+
+    Single-character Chinese tokens lose multi-character concept boundaries
+    (e.g. 光合 vs 光 + 合).  Bigrams capture these boundaries without
+    requiring a segmentation model.  English words are kept as whole tokens.
+    """
+    lower = value.lower()
+    english = re.findall(r"[a-z0-9]+", lower)
+    chinese_chars = CHINESE_CHAR.findall(lower)
+    bigrams = [
+        chinese_chars[i] + chinese_chars[i + 1]
+        for i in range(len(chinese_chars) - 1)
+    ]
+    return english + bigrams
 
 
 @dataclass
@@ -335,6 +353,155 @@ class BM25RagSearch:
                 }
             )
         return results
+
+
+class TfidfRagSearch:
+    """TF-IDF cosine similarity search using Chinese bigram tokenization."""
+
+    def __init__(self, index: RagIndex, *, title_weight: float = 1.5):
+        self.index = index
+        self.title_weight = title_weight
+        self.doc_vectors: list[dict[str, float]] = []
+        self.idf: dict[str, float] = {}
+        self._build_index()
+
+    def _build_index(self) -> None:
+        doc_counts = [
+            Counter(tokenize_bigram(chunk.content)) for chunk in self.index.chunks
+        ]
+        title_counts = [
+            Counter(tokenize_bigram(chunk.title)) for chunk in self.index.chunks
+        ]
+        # Compute IDF
+        n_docs = len(self.index.chunks)
+        df: Counter[str] = Counter()
+        for body, title in zip(doc_counts, title_counts):
+            for term in set(body) | set(title):
+                df[term] += 1
+        for term, count in df.items():
+            self.idf[term] = math.log((n_docs + 1) / (count + 1)) + 1.0
+        # Compute TF-IDF vectors
+        for body, title in zip(doc_counts, title_counts):
+            weighted: dict[str, float] = {}
+            for term, freq in body.items():
+                weighted[term] = (1.0 + math.log(freq)) * self.idf.get(term, 0.0)
+            for term, freq in title.items():
+                weighted[term] = weighted.get(term, 0.0) + self.title_weight * (
+                    1.0 + math.log(freq)
+                ) * self.idf.get(term, 0.0)
+            norm = math.sqrt(sum(v * v for v in weighted.values()))
+            if norm > 0:
+                weighted = {t: v / norm for t, v in weighted.items()}
+            self.doc_vectors.append(weighted)
+
+    def score(self, query: str, chunk_index: int) -> float:
+        query_terms = Counter(tokenize_bigram(query))
+        query_vec: dict[str, float] = {}
+        for term, freq in query_terms.items():
+            query_vec[term] = (1.0 + math.log(freq)) * self.idf.get(term, 0.0)
+        norm = math.sqrt(sum(v * v for v in query_vec.values()))
+        if norm > 0:
+            query_vec = {t: v / norm for t, v in query_vec.items()}
+        doc_vec = self.doc_vectors[chunk_index]
+        dot = sum(query_vec.get(t, 0.0) * v for t, v in doc_vec.items())
+        return dot
+
+    def search(
+        self,
+        query: str,
+        *,
+        top_k: int = 4,
+        filters: dict[str, str] | None = None,
+    ) -> list[dict[str, Any]]:
+        if top_k < 1:
+            raise ValueError("top_k must be >= 1")
+        normalized_filters = {
+            str(key): str(value) for key, value in (filters or {}).items()
+        }
+        candidates: list[tuple[float, int]] = []
+        for i, chunk in enumerate(self.index.chunks):
+            if any(chunk.tags.get(k) != v for k, v in normalized_filters.items()):
+                continue
+            candidates.append((self.score(query, i), i))
+        candidates.sort(key=lambda item: (-item[0], self.index.chunks[item[1]].chunk_id))
+        results: list[dict[str, Any]] = []
+        for rank, (score, i) in enumerate(candidates[:top_k], start=1):
+            chunk = self.index.chunks[i]
+            if score <= 0:
+                break
+            results.append({
+                "rank": rank,
+                "score": round(score, 6),
+                **chunk.citation(),
+                "content": chunk.content,
+            })
+        return results
+
+
+class HybridRagSearch:
+    """Reciprocal Rank Fusion of BM25 + TF-IDF bigram scores.
+
+    BM25 captures exact lexical matches; TF-IDF bigram captures multi-character
+    Chinese concept similarity.  RRF at k=60 merges both rankings without
+    score normalization.
+    """
+
+    def __init__(
+        self,
+        bm25: BM25RagSearch,
+        tfidf: TfidfRagSearch,
+        *,
+        rrf_k: int = 60,
+        bm25_weight: float = 0.5,
+        tfidf_weight: float = 0.5,
+    ):
+        self.bm25 = bm25
+        self.tfidf = tfidf
+        self.rrf_k = rrf_k
+        self.bm25_weight = bm25_weight
+        self.tfidf_weight = tfidf_weight
+
+    @property
+    def index(self) -> RagIndex:
+        return self.bm25.index
+
+    def search(
+        self,
+        query: str,
+        *,
+        top_k: int = 4,
+        filters: dict[str, str] | None = None,
+    ) -> list[dict[str, Any]]:
+        if top_k < 1:
+            raise ValueError("top_k must be >= 1")
+        bm25_results = self.bm25.search(query, top_k=top_k * 2, filters=filters)
+        tfidf_results = self.tfidf.search(query, top_k=top_k * 2, filters=filters)
+
+        rrf_scores: dict[str, float] = {}
+        chunk_data: dict[str, dict[str, Any]] = {}
+        for results, weight in [
+            (bm25_results, self.bm25_weight),
+            (tfidf_results, self.tfidf_weight),
+        ]:
+            for result in results:
+                cid = str(result.get("chunk_id"))
+                rank = result.get("rank", 999)
+                rrf_scores[cid] = rrf_scores.get(cid, 0.0) + weight / (
+                    self.rrf_k + rank
+                )
+                if cid not in chunk_data:
+                    chunk_data[cid] = result
+
+        ranked = sorted(rrf_scores.items(), key=lambda x: (-x[1], x[0]))
+        results: list[dict[str, Any]] = []
+        for rank, (cid, score) in enumerate(ranked[:top_k], start=1):
+            entry = dict(chunk_data[cid])
+            entry["rank"] = rank
+            entry["score"] = round(score, 6)
+            entry["retriever"] = "hybrid_rrf"
+            results.append(entry)
+        return results
+
 
 
 @dataclass

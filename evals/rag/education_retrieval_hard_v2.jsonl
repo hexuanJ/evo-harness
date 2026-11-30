@@ -1,0 +1,35 @@
+{"case_id": "disamb-photo-vs-resp", "query": "植物怎么呼吸", "query_type": "topic_disambiguation", "expected_chunk_ids": ["cellular_respiration---1-1"], "expected_terms": ["呼吸", "氧气"], "top_k": 3}
+{"case_id": "disamb-resp-vs-photo", "query": "生物怎么释放能量", "query_type": "topic_disambiguation", "expected_chunk_ids": ["cellular_respiration---1-1"], "expected_terms": ["能量", "葡萄糖"], "top_k": 3}
+{"case_id": "disamb-photo-light", "query": "叶绿体怎么利用光", "query_type": "topic_disambiguation", "expected_chunk_ids": ["photosynthesis---1-1"], "expected_terms": ["光能", "叶绿体"], "top_k": 3}
+{"case_id": "disamb-water-cycle-vs-states", "query": "水蒸气怎么变成雨", "query_type": "topic_disambiguation", "expected_chunk_ids": ["water_cycle---1-1"], "expected_terms": ["蒸发", "凝结"], "top_k": 3}
+{"case_id": "disamb-states-vs-cycle", "query": "冰融化成水是什么变化", "query_type": "topic_disambiguation", "expected_chunk_ids": ["states_of_matter---1-1"], "expected_terms": ["熔化", "固态"], "top_k": 3}
+{"case_id": "disamb-cells-vs-division", "query": "细胞什么时候一分为二", "query_type": "topic_disambiguation", "expected_chunk_ids": ["cell_division---1-1"], "expected_terms": ["分裂", "遗传物质"], "top_k": 3}
+{"case_id": "disamb-fraction-vs-ratio", "query": "三分之二加四分之一怎么算", "query_type": "topic_disambiguation", "expected_chunk_ids": ["fractions---1-1"], "expected_terms": ["分子", "分母"], "top_k": 3}
+{"case_id": "disamb-ratio-vs-fraction", "query": "两个量的倍数关系用什么表示", "query_type": "topic_disambiguation", "expected_chunk_ids": ["ratio_proportion---1-1"], "expected_terms": ["比", "比例"], "top_k": 3}
+{"case_id": "disamb-ecosystem-vs-foodchain", "query": "狼吃兔子是什么关系", "query_type": "topic_disambiguation", "expected_chunk_ids": ["food_chain---1-1"], "expected_terms": ["捕食", "食物链"], "top_k": 3}
+{"case_id": "disamb-magnet-vs-electric", "query": "指南针为什么指向北方", "query_type": "topic_disambiguation", "expected_chunk_ids": ["magnetism---1-1"], "expected_terms": ["磁场", "地磁"], "top_k": 3}
+{"case_id": "neg-plant-not-photosynthesis", "query": "不是光合作用而是植物的呼吸作用", "query_type": "negation", "expected_chunk_ids": ["cellular_respiration---1-1"], "expected_terms": ["呼吸", "氧气"], "top_k": 3}
+{"case_id": "neg-not-magnet", "query": "不是磁铁吸引而是电荷之间的力", "query_type": "negation", "expected_chunk_ids": ["electric_circuit---1-1"], "expected_terms": ["电荷", "电流"], "top_k": 3}
+{"case_id": "neg-not-evaporation", "query": "不是蒸发而是冰直接变成水蒸气", "query_type": "negation", "expected_chunk_ids": ["states_of_matter---1-1"], "expected_terms": ["升华", "固态"], "top_k": 3}
+{"case_id": "frag-photosynthesis", "query": "光合", "query_type": "concept_fragment", "expected_chunk_ids": ["photosynthesis---1-1"], "expected_terms": ["光能"], "top_k": 3}
+{"case_id": "frag-dna", "query": "遗传", "query_type": "concept_fragment", "expected_chunk_ids": ["dna-dna--1-1"], "expected_terms": ["DNA", "基因"], "top_k": 3}
+{"case_id": "frag-density", "query": "密度", "query_type": "concept_fragment", "expected_chunk_ids": ["density---1-1"], "expected_terms": ["质量", "体积"], "top_k": 3}
+{"case_id": "frag-newton", "query": "惯性", "query_type": "concept_fragment", "expected_chunk_ids": ["newton_laws---1-1"], "expected_terms": ["牛顿", "惯性"], "top_k": 3}
+{"case_id": "frag-periodic", "query": "原子序数", "query_type": "concept_fragment", "expected_chunk_ids": ["periodic_table---1-1"], "expected_terms": ["质子", "元素"], "top_k": 3}
+{"case_id": "hop-sun-to-plant", "query": "太阳的能量怎么进入食物链", "query_type": "multi_hop", "expected_chunk_ids": ["photosynthesis---1-1", "food_chain---1-1"], "expected_terms": ["光能", "生产者"], "top_k": 5}
+{"case_id": "hop-water-three-states", "query": "水的三种状态之间怎么转化", "query_type": "multi_hop", "expected_chunk_ids": ["states_of_matter---1-1", "water_cycle---1-1"], "expected_terms": ["固态", "液态", "气态"], "top_k": 5}
+{"case_id": "hop-cell-energy", "query": "细胞怎么获得能量", "query_type": "multi_hop", "expected_chunk_ids": ["cellular_respiration---1-1", "cells---1-1"], "expected_terms": ["葡萄糖", "能量"], "top_k": 5}
+{"case_id": "abbr-atp", "query": "ATP是什么", "query_type": "abbreviation", "expected_chunk_ids": ["cellular_respiration---1-1"], "expected_terms": ["能量"], "top_k": 3}
+{"case_id": "abbr-dna", "query": "DNA的全称是什么", "query_type": "abbreviation", "expected_chunk_ids": ["dna-dna--1-1"], "expected_terms": ["DNA", "脱氧核糖核酸"], "top_k": 3}
+{"case_id": "abbr-co2", "query": "二氧化碳在光合作用中扮演什么角色", "query_type": "abbreviation", "expected_chunk_ids": ["photosynthesis---1-1"], "expected_terms": ["二氧化碳", "光能"], "top_k": 3}
+{"case_id": "cross-photo-resp", "query": "光合作用和呼吸作用的关系", "query_type": "cross_document", "expected_chunk_ids": ["photosynthesis---1-1", "cellular_respiration---1-1"], "expected_terms": ["光合", "呼吸"], "top_k": 5}
+{"case_id": "cross-eco-food", "query": "生态系统和食物链的关系", "query_type": "cross_document", "expected_chunk_ids": ["ecosystem---1-1", "food_chain---1-1"], "expected_terms": ["生态", "食物链"], "top_k": 5}
+{"case_id": "cross-density-float", "query": "为什么铁船能浮在水面上", "query_type": "cross_document", "expected_chunk_ids": ["density---1-1"], "expected_terms": ["密度", "浮力"], "top_k": 3}
+{"case_id": "noise-magnet-not-gravity", "query": "磁力不是重力", "query_type": "noise", "expected_chunk_ids": ["magnetism---1-1"], "expected_terms": ["磁场"], "top_k": 3}
+{"case_id": "noise-triangle-not-circle", "query": "三角形内角和", "query_type": "noise", "expected_chunk_ids": ["triangles---1-1"], "expected_terms": ["三角形", "内角"], "top_k": 3}
+{"case_id": "noise-probability-not-statistics", "query": "抛硬币的概率", "query_type": "noise", "expected_chunk_ids": ["probability---1-1"], "expected_terms": ["概率", "事件"], "top_k": 3}
+{"case_id": "syn-hard-photosynthesis", "query": "叶子怎么把阳光变成食物", "query_type": "synonym", "expected_chunk_ids": ["photosynthesis---1-1"], "expected_terms": ["光能", "有机物"], "top_k": 3}
+{"case_id": "syn-hard-respiration", "query": "身体里的细胞怎么把葡萄糖变成能量", "query_type": "synonym", "expected_chunk_ids": ["cellular_respiration---1-1"], "expected_terms": ["葡萄糖", "氧气"], "top_k": 3}
+{"case_id": "syn-hard-density", "query": "同样大小为什么铁比木头沉", "query_type": "synonym", "expected_chunk_ids": ["density---1-1"], "expected_terms": ["密度", "质量"], "top_k": 3}
+{"case_id": "syn-hard-magnet", "query": "为什么有些东西能隔空吸铁", "query_type": "synonym", "expected_chunk_ids": ["magnetism---1-1"], "expected_terms": ["磁场", "磁力"], "top_k": 3}
+{"case_id": "syn-hard-circuit", "query": "灯泡亮了说明什么", "query_type": "synonym", "expected_chunk_ids": ["electric_circuit---1-1"], "expected_terms": ["电流", "电路"], "top_k": 3}
