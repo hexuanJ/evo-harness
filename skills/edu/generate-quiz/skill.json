@@ -50,5 +50,10 @@
   "required_tools": [
     "fs_read",
     "fs_write"
-  ]
+  ],
+  "difficulty_variants": {
+    "remedial": "请阅读材料 {material_path}，为 {audience} 生成 {question_count} 道基础练习题，主题是 {topic}。只出概念识别和简单应用题，不出综合分析题。每题给出答案和一句解析。最后写入 {output_path}。",
+    "standard": "请阅读材料 {material_path}，为 {audience} 生成 {question_count} 道练习题，主题是 {topic}。题型包括概念解释、应用题和错误辨析。每题给出答案和简短解析。最后把完整练习题写入 {output_path}。",
+    "advanced": "请阅读材料 {material_path}，为 {audience} 生成 {question_count} 道挑战题，主题是 {topic}。要求：至少 1 道需要跨概念关联的综合题，1 道需要学生自主发现隐藏假设的开放题。不出简单的记忆题。最后写入 {output_path}。"
+  }
 }

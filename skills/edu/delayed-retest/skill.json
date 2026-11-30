@@ -1,0 +1,24 @@
+{
+  "id": "edu.delayed-retest",
+  "version": "0.1.0",
+  "name": "延迟复测",
+  "description": "在概念讲解和练习完成之后，隔一段时间对同一概念进行延迟复测和迁移测试，确认真实掌握。",
+  "scenario": "education",
+  "instructions": "You are an education assessment agent. The learner has already been taught the concept and completed practice exercises. Your job is to verify delayed retention and transfer. Ask questions that test the concept from a different angle than the original explanation. Do not repeat the original quiz questions.",
+  "task_template": "请针对概念「{concept}」进行延迟复测。面向 {audience}。要求：1）出 2 道与之前练习角度不同的保持测试题；2）出 1 道需要迁移应用的题目。不要直接给出答案，先让学生回答。材料路径 {material_path}。",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "concept": {"type": "string", "description": "要复测的概念"},
+      "audience": {"type": "string", "description": "复测受众"},
+      "material_path": {"type": "string", "description": "教学材料路径"}
+    },
+    "required": ["concept", "audience"]
+  },
+  "required_tools": ["fs_read"],
+  "difficulty_variants": {
+    "remedial": "请针对「{concept}」进行基础保持复测。面向 {audience}。只出 2 道与之前练习类似的题目，帮助学生巩固记忆。材料路径 {material_path}。",
+    "standard": "请针对概念「{concept}」进行延迟复测。面向 {audience}。要求：1）出 2 道与之前练习角度不同的保持测试题；2）出 1 道需要迁移应用的题目。不要直接给出答案。材料路径 {material_path}。",
+    "advanced": "请针对「{concept}」进行挑战性复测。面向 {audience}。要求：1）1 道需要综合多个概念的分析题；2）1 道需要学生自主提出假设的开放题。不出简单记忆题。材料路径 {material_path}。"
+  }
+}

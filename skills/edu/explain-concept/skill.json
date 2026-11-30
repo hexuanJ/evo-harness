@@ -15,7 +15,13 @@
       },
       "audience": {
         "type": "string",
-        "enum": ["小学高年级", "初中生", "高中生", "大学生", "成人初学者"],
+        "enum": [
+          "小学高年级",
+          "初中生",
+          "高中生",
+          "大学生",
+          "成人初学者"
+        ],
         "description": "讲解受众"
       },
       "material_path": {
@@ -24,7 +30,17 @@
         "description": "workspace 内的教学材料路径"
       }
     },
-    "required": ["concept", "audience"]
+    "required": [
+      "concept",
+      "audience"
+    ]
   },
-  "required_tools": ["fs_read"]
+  "required_tools": [
+    "fs_read"
+  ],
+  "difficulty_variants": {
+    "remedial": "请用最简单的一步一步方式向 {audience} 解释「{concept}」。每一步只用一个短句子。材料路径 {material_path}。只讲核心定义和一个生活例子，不出自测题。不要跳过任何前置概念。",
+    "standard": "请基于材料文件 {material_path}，向 {audience} 解释概念「{concept}」。要求：先用一段话给出核心定义；再给出一个生活化类比；然后列出 3 个关键点；列出 2 个常见误解；最后给出 3 个自测问题。不要编造材料中没有的事实。",
+    "advanced": "请基于材料 {material_path}，为 {audience} 做一个「{concept}」的深度分析。跳过基础定义（他们已知）。重点：1）常见考试陷阱和易混淆点；2）一个需要跨概念关联的迁移应用场景；3）一个开放性思考题。假设学生已掌握核心概念。"
+  }
 }

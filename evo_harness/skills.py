@@ -23,6 +23,7 @@ class Skill:
     input_schema: dict[str, Any]
     required_tools: list[str]
     source_path: Path
+    difficulty_variants: dict[str, str] = field(default_factory=dict)
 
     def validate_inputs(self, inputs: dict[str, Any]) -> None:
         if not isinstance(inputs, dict):
@@ -91,6 +92,40 @@ class Skill:
         except KeyError as exc:
             raise SkillValidationError(f"task template references missing input: {exc.args[0]}") from exc
 
+    @staticmethod
+    def difficulty_band(mastery: float) -> str:
+        """Map BKT mastery [0,1] to a difficulty band name."""
+        if mastery < 0.40:
+            return "remedial"
+        if mastery < 0.70:
+            return "standard"
+        return "advanced"
+
+    def render_adaptive_task(
+        self,
+        inputs: dict[str, Any],
+        *,
+        learner_mastery: float,
+    ) -> str:
+        """Render task template adapted to learner mastery level.
+
+        Falls back to the default task_template if no variant exists
+        for the learner's current difficulty band.
+        """
+        self.validate_inputs(inputs)
+        band = self.difficulty_band(learner_mastery)
+        template = self.difficulty_variants.get(band, self.task_template)
+        values: dict[str, Any] = {}
+        for key, prop in self.input_schema.get("properties", {}).items():
+            values[key] = prop.get("default", "")
+        values.update(inputs)
+        try:
+            return template.format(**values)
+        except KeyError as exc:
+            raise SkillValidationError(
+                f"difficulty '{band}' template references missing input: {exc.args[0]}"
+            ) from exc
+
 
 class SkillRegistry:
     def __init__(self, root: Path):
@@ -142,6 +177,21 @@ class SkillRegistry:
         if not isinstance(required_tools, list) or not all(isinstance(x, str) for x in required_tools):
             raise SkillValidationError(f"required_tools must be a list of strings: {manifest_path}")
 
+        difficulty_variants = raw.get("difficulty_variants", {})
+        if not isinstance(difficulty_variants, dict):
+            raise SkillValidationError(
+                f"difficulty_variants must be an object: {manifest_path}"
+            )
+        for band, template in difficulty_variants.items():
+            if band not in ("remedial", "standard", "advanced"):
+                raise SkillValidationError(
+                    f"unknown difficulty band '{band}': must be remedial/standard/advanced"
+                )
+            if not isinstance(template, str) or not template.strip():
+                raise SkillValidationError(
+                    f"difficulty band '{band}' template must be non-empty string"
+                )
+
         return Skill(
             id=raw["id"],
             version=str(raw["version"]),
@@ -153,6 +203,7 @@ class SkillRegistry:
             input_schema=raw["input_schema"],
             required_tools=required_tools,
             source_path=manifest_path.resolve(),
+            difficulty_variants=difficulty_variants,
         )
 
     def list(self) -> list[Skill]:
