@@ -398,6 +398,144 @@ class RetentionScheduler:
         }
 
 
+class AdaptiveRetentionScheduler:
+    """SM-2-inspired spaced repetition with BKT mastery as the ease factor.
+
+    Unlike the fixed-interval ``RetentionScheduler``, this scheduler adapts
+    the interval based on the learner's last performance:
+
+    - First recall: base interval (e.g. 3 turns)
+    - Successful recall: interval *= easiness factor (derived from BKT mastery)
+    - Failed recall: interval resets to base, easiness decreases slightly
+
+    This means well-mastered concepts are tested less frequently, while
+    struggling concepts are tested more often — matching how human memory
+    actually works (Ebbinghaus + spaced repetition research).
+    """
+
+    def __init__(
+        self,
+        *,
+        base_interval: int = 3,
+        max_interval: int = 30,
+        ease_floor: float = 1.3,
+        ease_ceiling: float = 2.5,
+        transfer_gate: float = 0.80,
+    ):
+        self.base_interval = max(1, base_interval)
+        self.max_interval = max(self.base_interval, max_interval)
+        self.ease_floor = ease_floor
+        self.ease_ceiling = ease_ceiling
+        self.transfer_gate = transfer_gate
+        self.schedule: dict[str, dict[str, Any]] = {}
+        self.results: dict[str, list[dict[str, Any]]] = {}
+
+    def _ease_from_mastery(self, mastery: float) -> float:
+        """Map BKT mastery [0,1] to SM-2 easiness factor [ease_floor, ease_ceiling]."""
+        clamped = max(0.0, min(1.0, mastery))
+        return self.ease_floor + clamped * (self.ease_ceiling - self.ease_floor)
+
+    def schedule_concept(
+        self,
+        concept: str,
+        *,
+        at_turn: int,
+        initial_mastery: float,
+    ) -> dict[str, Any]:
+        interval = self.base_interval
+        item = {
+            "concept": concept,
+            "mastered_at_turn": at_turn,
+            "due_turn": at_turn + interval,
+            "interval": interval,
+            "ease": round(self._ease_from_mastery(initial_mastery), 4),
+            "repetitions": 0,
+            "initial_mastery": round(float(initial_mastery), 6),
+            "status": "scheduled",
+        }
+        self.schedule[concept] = item
+        return item
+
+    def due(self, concept: str, *, current_turn: int) -> bool:
+        item = self.schedule.get(concept)
+        return bool(item and current_turn >= int(item.get("due_turn", 0)))
+
+    def record(
+        self,
+        concept: str,
+        *,
+        correct: bool,
+        transferred: bool,
+        mastery: float,
+    ) -> dict[str, Any]:
+        item = self.schedule.get(concept)
+        if not item:
+            item = self.schedule_concept(
+                concept, at_turn=0, initial_mastery=float(mastery)
+            )
+
+        ease = float(item.get("ease", 2.0))
+        repetitions = int(item.get("repetitions", 0))
+        interval = int(item.get("interval", self.base_interval))
+
+        if correct:
+            repetitions += 1
+            if repetitions == 1:
+                interval = self.base_interval
+            elif repetitions == 2:
+                interval = self.base_interval * 3
+            else:
+                interval = round(interval * ease)
+            interval = min(interval, self.max_interval)
+            # BKT mastery is high → ease increases
+            new_ease = ease + 0.1 if mastery >= self.transfer_gate else ease
+            new_ease = min(new_ease, self.ease_ceiling)
+        else:
+            repetitions = 0
+            interval = self.base_interval
+            # Failed → ease decreases (concept appears sooner next time)
+            new_ease = max(ease - 0.2, self.ease_floor)
+
+        item["ease"] = round(new_ease, 4)
+        item["repetitions"] = repetitions
+        item["interval"] = interval
+        item["due_turn"] = int(item.get("mastered_at_turn", 0)) + interval
+        item["status"] = "passed" if correct and transferred else "needs_review"
+
+        result = {
+            "correct": bool(correct),
+            "transferred": bool(transferred),
+            "mastery": round(float(mastery), 6),
+            "retained": bool(correct and mastery >= self.transfer_gate),
+            "interval": interval,
+            "ease": round(new_ease, 4),
+            "repetitions": repetitions,
+        }
+        self.results.setdefault(concept, []).append(result)
+        return result
+
+    @staticmethod
+    def summarize(results: list[dict[str, Any]]) -> dict[str, float | int]:
+        count = len(results)
+        retained = sum(int(item["retained"]) for item in results)
+        transferred = sum(int(item["transferred"]) for item in results)
+        avg_interval = (
+            sum(item.get("interval", 0) for item in results) / count if count else 0.0
+        )
+        return {
+            "count": count,
+            "retention_rate": retained / count if count else 0.0,
+            "transfer_rate": transferred / count if count else 0.0,
+            "average_interval": round(avg_interval, 2),
+        }
+
+    def next_due_in(self, concept: str, *, current_turn: int) -> int:
+        item = self.schedule.get(concept)
+        if not item:
+            return self.base_interval
+        return max(0, int(item["due_turn"]) - current_turn)
+
+
 MATHTUTOR_TASKS = {
     "problem_solving": "solve the task correctly",
     "socratic_questioning": "guide thinking with one question at a time",
