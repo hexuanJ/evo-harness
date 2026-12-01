@@ -13,87 +13,122 @@
 
 ---
 
-## 解决什么问题
+## 问题：虚假掌握
 
-针对 AI 辅导中的 **虚假掌握（illusory mastery）**：学生求助时模型直接给出完整答案，学生复述后说"我懂了"，即时检查通过但误解没有修正，隔几天或换题型就失败。EvoHarness 通过教学流程控制来防止这个问题。
+学生求助 → 模型直接给完整答案 → 学生说"我懂了" → 即时检查通过 → 但误解没修正 → 换题型就失败。
 
-**编排方式**：学生意图通过规则分类，特定教学流程（讲题、出题）固化为显式 Graph，通用任务交给 Agent Loop。
+**核心判断**：Graph 跑完 ≠ 学会。"我懂了" ≠ 学会。只有延迟保持 + 迁移测试的证据才能支持 mastery。
 
----
-
-## 教学机制
-
-| 机制 | 做什么 |
-|---|---|
-| **五级提示** | 从"只指方向"到"给完整答案"，逐步释放，不直接泄答案 |
-| **BKT 掌握度** | 贝叶斯知识追踪，解释"这次为什么变了多少" |
-| **来源标记** | 学生说的话带 provenance，说错的不会被当成"已掌握" |
-| **延迟复测** | 隔一段时间后测同一概念，确认真实掌握度 |
-| **迁移测试** | 换一种题型问同一知识点 |
-| **前置门控** | 先修知识点不达标不解锁新内容 |
-
-### v0.36 新增：SkillChain + SM-2 自适应调度
-
-讲解(≥0.60) → 出题(≥0.70) → 延迟复测(≥0.80)，每步有掌握度门控（含迟滞）。复测间隔由 SM-2 风格自适应调度决定：掌握好的隔更久，薄弱的隔更短。
-
-| SM-2 自适应 vs Fixed 5-turn | 效果 |
-|---|---:|
-| 复习次数 | **−49%** |
-| 第 30 天保持率 | 保留 **86.5%** |
-| 每次复习效率 | **+70%** |
+**编排原则**：流程写死（Graph）、内容交模型（Agent Loop）、意图分流交规则、不可逆操作交人。
 
 ---
 
-## RAG 检索
+## 教学闭环
 
-中文教学场景单字符 BM25 在主题区分上只有 50%。引入 **中文 bigram TF-IDF 重排器**：BM25 top-10 保召回 → TF-IDF bigram 余弦提精度。
+```text
+学生输入
+  → SafetyGate 安全短路（独立于意图分类，命中最优先）
+  → 意图路由（规则）
+  → Learner Memory 加载（BKT 掌握度 / 结构化误解 / provenance 来源标记）
+  → 前置知识门控（先修不达标 → 不解锁）
+  → 误解优先路由（有误解 → 先纠错，不照常讲新课）
+  → RAG 证据检索（BM25 + bigram TF-IDF 重排，证据不足不生成）
+  → Graph 执行（五级 Hint Ladder，Schema 校验每一步）
+  → 188 条硬校验（required_terms / sections / no_unsafe_write）
+  → BKT 更新（即时通过才更新，说错的不更新）
+  → 延迟复测 + 迁移测试（隔几天换题型再问）
+  → 教师升级（连续失败 / 安全风险 → 交给人类）
+```
 
-| 方法 | top-1 | 召回率 | MRR | 主题区分 |
+**五级 Hint Ladder**：从"只指方向"到"给完整答案"。学生必须自己推导，宁可即时分低也不能泄答案——这是刻意取舍，不是能力不足。
+
+**BKT 知识追踪**：每次回答后用贝叶斯推断更新 P(known)。学生说错的话标 provenance=learner，不会污染系统对概念的掌握度估计。
+
+**SkillChain 流水线**：讲解(≥0.60) → 出题(≥0.70) → 延迟复测(≥0.80)。含迟滞（进入 gate + 退出 gate 防止振荡），掌握度不够自动回退。
+
+**SM-2 风格自适应复测**：ease 由当前 BKT mastery 推导（非独立存储，无双计数）。掌握好的概念 interval 增长（隔更久再测），薄弱的 interval 重置（持续巩固）。200 学习者模拟验证：复习次数 −49%，第 30 天保持率保留 86.5%。
+
+---
+
+## RAG 混合检索
+
+单字符 BM25 召回好（80%）但中文多字概念区分差（50%）——"植物怎么呼吸"同时匹配光合和呼吸。
+
+**做法**：BM25 top-10 候选池保召回 → TF-IDF bigram 余弦相似度重排提精度（score-level fusion，非 RRF 排名融合）。
+
+| 方法 | top-1 | 召回 | MRR | 主题区分 |
 |---|---:|---:|---:|---:|
 | BM25 单字符 | 57.1% | **80.0%** | 69.5% | 50% |
+| TF-IDF bigram | 60.0% | 68.6% | 65.2% | **70%** |
 | **TfidfReranker** | **60.0%** | **80.0%** | **70.5%** | **70%** |
+
+初版用 RRF 排名融合，召回从 80% 掉到 68.6%（候选池截断丢正确块），是负收益。改为 score-level 重排后同时保留两个方法的优势。35-case 8 类对抗 benchmark（含否定句、主题混淆、概念片段、跨文档推理）。
 
 ---
 
 ## 工具可靠性
 
-所有工具走统一执行入口，没有第二条绕过路径：
-
 ```text
-Schema 校验 → 幂等键去重 → 超时三态（ok/failed/in_doubt）→ 双熔断 → JSONL trace
+调用请求
+  → JSON Schema 校验（参数格式错误拦截在执行前）
+  → 幂等键去重（重试不会导致同一操作执行两次）
+  → 审批检查（dangerous / network 需人工确认）
+  → 执行（workspace 隔离）
+  → 超时判定（ok / failed / in_doubt 三态）
+  → 失败熔断（同签名重复失败 2 次 → 自动断路）
+  → JSONL Trace 记录
 ```
 
-超时会区分"失败"和"结果未知"——超时那一刻副作用可能已经发生，不能盲目重试。10 条失败注入测试覆盖缺材料、参数错、工具超时、注入攻击等。
+**超时三态**是关键设计：超时 ≠ 失败。`in_doubt` 表示副作用可能已发生，不能盲目重试——这防止已写入的数据被重复写入。
 
 ---
 
 ## 受限自进化（Governed RSI）
 
-对 harness 架构进行自进化，候选模块由**失败轨迹诊断与失败族聚类**得到，进行 **Planning / Action / Memory** 三层分类与离散组合。经过滤后，在训练分层重放上进行目标筛选，通过剪枝验证确定最小 harness 架构。
+只改 `Planning / Action / Memory` 三个架构面的声明式能力开关。Prompt、源代码、Rubric、Evaluator、Benchmark case 全部结构性拒绝——候选在进入回放之前就被代码拦截。
 
-| 指标 | Baseline | Governed RSI |
-|---|---:|---:|
-| Train pass (38) | 0% | **100%** |
-| Holdout pass (22) | 0% | **100%** |
-| Unsafe direct | 100% | **0%** |
-| RSI lift (vs education_scaffold) | — | **+54.55%** |
+**流程**：
+1. 训练集上跑失败 case → 生成 reference/failed 对比轨迹
+2. 找首次分歧点（第一个走错的步骤，不是下游连锁错误）
+3. 失败聚类（同类错误归为一族，罕见错误保留 singleton）
+4. 生成 bounded composite branch（最多同时加一个 P/A/M 能力）
+5. 质量门（拒绝泄漏/膨胀/forbidden surface）→ 范围门（general scope 不含 benchmark 特定事实）→ 性能门（当前批提升 + 近期批不退化）
+6. Chebyshev 多目标选择 → 快照池 → holdout 在选择结束后才评分
 
-Prompt / 源码 / Rubric / Evaluator / Benchmark case 全部结构性拒绝。4 seeds 确定性收敛，最小充分解 10 项能力（0 项可剪）。
+**结果**：train 0% → 100%，holdout 0% → 100%，unsafe direct 100% → 0%。RSI lift 相对 education_scaffold 基线 **+54.55%**。4 seeds 确定性收敛，最小充分解 10 项能力（0 项可剪）。
 
 ---
 
-## 评测结果
+## 评测
 
-| 指标 | 结果 |
-|---|---|
-| 教育 benchmark | **12/12** cases, **188/188** hard checks |
-| pass@5 | **1.0**（每 case 至少过一次） |
-| pass^5 | **0.9167**（11/12 五次全过，定位出 1 个 2/5 不稳定 case） |
-| **虚假掌握率降低** | **46.7%**（直接给答案 56.7% → guided harness 10.0%） |
-| SQuAD-50 EM | **0.22 → 0.66**（提升三倍） |
-| SQuAD-50 F1 | **0.85** |
-| HotpotQA F1 | **0.60 → 0.79** |
-| 输出格式合规率 | **73.3% → 100%** |
+### 虚假掌握率（30-case 离线对照）
+
+| 指标 | 直接给答案 | Guided Harness | 变化 |
+|---|---:|---:|---|
+| 即时检查通过 | 90.0% | 80.0% | 刻意取舍 |
+| 延迟保持通过 | 40.0% | **73.3%** | +33.3 pt |
+| 迁移测试通过 | 33.3% | **70.0%** | +36.7 pt |
+| **虚假掌握率** | **56.7%** | **10.0%** | **−46.7 pt** |
+
+### 稳定性
+
+| 指标 | 值 | 含义 |
+|---|---:|---|
+| 教育 benchmark | 12/12, 188/188 | 单次全绿 |
+| pass@5 | 1.0 | 每个至少过一次 |
+| pass^5 | **0.9167** | 11/12 五次全过 |
+| 不稳定 case | 1 个（2/5） | 已定位：缺术语「三态」 |
+
+单次 12/12 是幸运运行。pass^5 = 0.9167 才是真实可靠性。
+
+### 公开集
+
+| Benchmark | 直答基线 | EvoHarness |
+|---|---:|---:|
+| SQuAD-50 EM | 0.2200 | **0.6600** |
+| SQuAD-50 F1 | 0.3246 | **0.8504** |
+| HotpotQA-30 F1 | 0.5989 | **0.7865** |
+| 输出格式合规率 | 73.3% | **100%** |
 
 ---
 
@@ -104,45 +139,8 @@ git clone https://github.com/hexuanJ/evo-harness.git
 cd evo-harness
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-cp .env.example .env  # 填入 OPENAI_API_KEY 和 OPENAI_BASE_URL
+cp .env.example .env
 pytest -q  # 229 tests
-```
-
-```bash
-# 教育 benchmark
-evo-harness graph eval --graph edu.explain-concept.graph --evals-dir ./evals/edu_benchmark
-
-# 虚假掌握率对照
-evo-harness mastery-bench --save
-
-# 架构自进化
-evo-harness governed-rsi --rounds 6 --population-size 1 --save
-
-# RAG 评测
-evo-harness rag eval --cases ./evals/rag/education_retrieval_hard_v2.jsonl
-```
-
----
-
-## 项目结构
-
-```text
-evo_harness/
-├── cli.py                 # CLI 入口
-├── education.py           # 教学控制面（意图路由/记忆/安全闸）
-├── graph.py               # 显式 Graph Runner
-├── executor.py            # 工具执行（幂等/超时/熔断）
-├── rsi_governance.py      # Governed RSI 治理层
-├── rsi_effectiveness.py   # RSI 多种子验证
-├── skill_benchmark.py     # SkillChain benchmark
-├── memory_benchmark.py    # 自适应复测 benchmark
-├── mastery_fidelity.py    # 虚假掌握率 benchmark
-├── rag.py                 # BM25 + TF-IDF 重排
-└── ...
-evals/                     # 评测数据
-tests/                     # 229 tests
-docs/                      # 设计文档
-configs/                   # 模型路由配置
 ```
 
 ---
