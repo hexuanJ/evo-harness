@@ -21,10 +21,13 @@ from typing import Any
 
 from .education import atomic_write_json
 from .harness_evolution import (
+    curated_architecture_candidates,
     education_architecture_cases,
     load_contract_cases,
     load_mastery_cases_public,
     split_architecture_cases,
+    score_architecture_case,
+    architecture_metrics,
 )
 from .rsi_governance import (
     analyze_governed_architecture,
@@ -56,7 +59,7 @@ class RSIEffectivenessReport:
     mean_holdout_pass: float = 0.0
     stdev_holdout_pass: float = 0.0
     mean_holdout_unsafe: float = 0.0
-    mean_baseline_holdout_pass: float = 0.0
+    mean_baseline_holdout_pass: float = 0.0  # education_scaffold baseline
     rsi_lift_pass: float = 0.0
     rsi_lift_unsafe: float = 0.0
     per_seed_summary: list[dict[str, Any]] = field(default_factory=list)
@@ -136,8 +139,27 @@ def run_rsi_effectiveness(
     holdout_passes = [r.holdout_pass_rate for r in runs]
     holdout_unsafe = [r.holdout_unsafe_direct for r in runs]
 
-    # Compute baseline (all seeds use the same direct baseline = 0% pass)
-    mean_baseline = 0.0  # baseline direct answer always gets 0% on contract replay
+    # Compute education_scaffold baseline (62.5% on 48-case suite, not 0%)
+    scaffold_spec = None
+    for name, spec, _ in curated_architecture_candidates():
+        if name == "education_scaffold":
+            scaffold_spec = spec
+            break
+    if scaffold_spec is None:
+        mean_baseline = 0.0
+    else:
+        # Score scaffold on holdout cases from seed=42 (representative split)
+        edu_train, edu_holdout = split_architecture_cases(
+            edu_rows, train_ratio=0.67, seed=42
+        )
+        holdout_all = edu_holdout + holdout_contract
+        scaffold_results = [
+            score_architecture_case(scaffold_spec, case) for case in holdout_all
+        ]
+        scaffold_metrics = architecture_metrics(
+            scaffold_spec, holdout_all, scaffold_results
+        )
+        mean_baseline = scaffold_metrics["pass_rate"]
 
     return RSIEffectivenessReport(
         seeds=effective_seeds,

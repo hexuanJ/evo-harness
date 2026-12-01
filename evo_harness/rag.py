@@ -638,10 +638,12 @@ class EducationalRagRetriever:
         *,
         rrf_k: int = 60,
         min_score: float = 1.0,
+        reranker: "TfidfReranker | None" = None,
     ):
         self.searcher = searcher
         self.rrf_k = rrf_k
         self.min_score = min_score
+        self.reranker = reranker
 
     def _query_variants(
         self,
@@ -788,6 +790,17 @@ class EducationalRagRetriever:
                 covered_terms = [
                     term for term in required if term not in missing_terms
                 ]
+
+        # TfidfReranker: re-rank top candidates for better concept disambiguation
+        if self.reranker is not None and results:
+            reranked = self.reranker.search(query, top_k=top_k, filters=filters)
+            if reranked:
+                reranked_ids = {str(r.get("chunk_id")) for r in reranked}
+                extras = [
+                    r for r in results
+                    if str(r.get("chunk_id")) not in reranked_ids
+                ]
+                results = reranked + extras
 
         recall = (
             len(covered_terms) / len(required)

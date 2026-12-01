@@ -219,11 +219,21 @@ class SkillRegistry:
 
 @dataclass
 class SkillChainStep:
-    """One step in a teaching skill chain with a mastery progression gate."""
+    """One step in a teaching skill chain with a mastery progression gate.
+
+    Uses hysteresis to prevent oscillation near the threshold:
+    - ``gate_mastery``: mastery must reach this to advance (enter)
+    - ``exit_gate``: if mastery drops below this after advancing, go back (exit)
+    """
 
     skill_id: str
     gate_mastery: float = 0.70
+    exit_gate: float = 0.0  # defaults to gate_mastery - 0.05 if not set
     description: str = ""
+
+    def __post_init__(self):
+        if self.exit_gate <= 0:
+            self.exit_gate = max(0.0, self.gate_mastery - 0.05)
 
 
 @dataclass
@@ -297,13 +307,32 @@ class SkillChain:
         state = self.state_by_concept.get(concept)
         if not step or not state:
             return False
+        # Hysteresis: mastery must exceed enter gate
         return state.mastery >= step.gate_mastery
+
+    def should_retreat(self, concept: str) -> bool:
+        """Check if mastery dropped below exit gate for the last completed step."""
+        state = self.state_by_concept.get(concept)
+        if not state or not state.completed_steps:
+            return False
+        last_idx = len(state.completed_steps) - 1
+        if last_idx >= len(self.steps):
+            return False
+        prev_step = self.steps[last_idx]
+        return state.mastery < prev_step.exit_gate
 
     def advance(self, concept: str, *, mastery: float) -> SkillChainState:
         state = self.state_by_concept.get(concept)
         if not state:
             raise SkillValidationError(f"concept not in chain: {concept}")
         state.mastery = float(mastery)
+
+        # Hysteresis: retreat if mastery dropped below exit gate
+        if self.should_retreat(concept):
+            state.current_step_index = max(0, state.current_step_index - 1)
+            if state.completed_steps:
+                state.completed_steps.pop()
+
         step = self.current_step(concept)
         if step and state.mastery >= step.gate_mastery:
             state.completed_steps.append(step.skill_id)

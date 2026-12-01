@@ -92,6 +92,19 @@ DEFAULT_STEPS = [
     SkillChainStep("edu.delayed-retest", gate_mastery=0.80, description="延迟复测"),
 ]
 
+def generate_cases(n: int = 100) -> list[ChainBenchmarkCase]:
+    rng = random.Random(42)
+    concepts = ["光合作用","细胞结构","生态系统","分数","物质三态","食物链","电路","牛顿定律","概率","密度",
+                "DNA","元素周期表","三角形","一元方程","水循环","板块构造","磁现象","坐标系","化学反应","细胞分裂"]
+    cases = []
+    for i in range(n):
+        c = concepts[i % len(concepts)]
+        initial = rng.uniform(0.10, 0.60)
+        quality = rng.uniform(0.25, 0.75)
+        cases.append(ChainBenchmarkCase(f"learner-{i:04d}", c, initial_mastery=initial, quality=quality))
+    return cases
+
+
 DEFAULT_CASES = [
     ChainBenchmarkCase("weak-learner", "光合作用", initial_mastery=0.15, quality=0.3),
     ChainBenchmarkCase("average-learner", "细胞结构", initial_mastery=0.35, quality=0.5),
@@ -115,22 +128,23 @@ def _run_chained(
     random.seed(zlib.crc32(case.case_id.encode()) % (2**32))
     learner = SimulatedLearner(case.case_id)
     learner.bkt.skill(case.concept, prior=case.initial_mastery)
-    chain.start(case.concept, mastery=case.initial_mastery)
+    chain_key = f"{case.case_id}:{case.concept}"
+    chain.start(chain_key, mastery=case.initial_mastery)
 
     turns = 0
     wasted = 0
 
     for _ in range(max_turns):
-        step = chain.current_step(case.concept)
+        step = chain.current_step(chain_key)
         if step is None:
             break
 
-        state = chain.state_by_concept[case.concept]
+        state = chain.state_by_concept[chain_key]
         current_mastery = learner.bkt.skill(case.concept).probability_known
 
         # If mastery already exceeds gate, skip this step (wasted turn avoided)
         if current_mastery >= step.gate_mastery:
-            chain.advance(case.concept, mastery=current_mastery)
+            chain.advance(chain_key, mastery=current_mastery)
             continue
 
         # Execute the step
@@ -139,10 +153,10 @@ def _run_chained(
         turns += 1
 
         new_mastery = learner.bkt.skill(case.concept).probability_known
-        chain.advance(case.concept, mastery=new_mastery)
+        chain.advance(chain_key, mastery=new_mastery)
 
     final_mastery = learner.bkt.skill(case.concept).probability_known
-    state = chain.state_by_concept.get(case.concept)
+    state = chain.state_by_concept.get(chain_key)
     steps_done = len(state.completed_steps) if state else 0
     return ChainRunResult(
         case_id=case.case_id,
@@ -201,11 +215,15 @@ def run_skill_chain_benchmark(
 ) -> SkillChainBenchmarkReport:
     """Compare chained (mastery-gated) vs unchained skill execution."""
     effective_steps = list(steps or DEFAULT_STEPS)
-    effective_cases = list(cases or DEFAULT_CASES)
+    effective_cases = list(cases) if cases is not None else generate_cases(100)
     chain = SkillChain("benchmark-chain", registry, effective_steps)
 
     chained = [_run_chained(case, chain, max_turns) for case in effective_cases]
-    unchained = [_run_unchained(case, effective_steps, max_turns) for case in effective_cases]
+    # Equal-budget: unchained gets the same total turns as chained used
+    unchained = []
+    for i, case in enumerate(effective_cases):
+        budget = chained[i].turns_used if chained[i].turns_used > 0 else max_turns // len(effective_steps)
+        unchained.append(_run_unchained(case, effective_steps, min(budget, max_turns)))
 
     def _summarize(rows: list[ChainRunResult]) -> dict[str, float]:
         n = len(rows)
