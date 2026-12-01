@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import random
 import time
+import zlib
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -111,7 +112,7 @@ def _run_chained(
     max_turns: int,
 ) -> ChainRunResult:
     """Run the mastery-gated chain; skip steps the learner doesn't need."""
-    random.seed(hash(case.case_id) % (2**32))
+    random.seed(zlib.crc32(case.case_id.encode()) % (2**32))
     learner = SimulatedLearner(case.case_id)
     learner.bkt.skill(case.concept, prior=case.initial_mastery)
     chain.start(case.concept, mastery=case.initial_mastery)
@@ -161,7 +162,7 @@ def _run_unchained(
     max_turns: int,
 ) -> ChainRunResult:
     """Run all steps sequentially regardless of mastery (the naive baseline)."""
-    random.seed(hash(case.case_id) % (2**32))
+    random.seed(zlib.crc32(case.case_id.encode()) % (2**32))
     learner = SimulatedLearner(case.case_id)
     learner.bkt.skill(case.concept, prior=case.initial_mastery)
 
