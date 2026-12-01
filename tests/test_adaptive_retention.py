@@ -22,18 +22,20 @@ def test_successful_recall_grows_interval():
     assert s.schedule["细胞"]["interval"] == 9  # base * 3
 
 
-def test_failed_recall_resets_interval_and_decreases_ease():
-    s = AdaptiveRetentionScheduler(base_interval=3, ease_floor=1.3)
+def test_failed_recall_resets_interval():
+    """Failure resets interval; ease is derived from current (lower) mastery."""
+    s = AdaptiveRetentionScheduler(base_interval=3)
     s.schedule_concept("分数", at_turn=0, initial_mastery=0.40)
-    initial_ease = s.schedule["分数"]["ease"]
 
-    s.record("分数", correct=False, transferred=False, mastery=0.30)
+    result = s.record("分数", correct=False, transferred=False, mastery=0.30, current_turn=3)
     assert s.schedule["分数"]["repetitions"] == 0
     assert s.schedule["分数"]["interval"] == 3  # reset
-    assert s.schedule["分数"]["ease"] < initial_ease
+    # Ease derived from 0.30 mastery < ease from 0.40 mastery
+    assert result["ease"] < s._ease_from_mastery(0.40)
 
 
-def test_ease_maps_from_bkt_mastery():
+def test_ease_derived_from_mastery_not_stored():
+    """Ease must be computed at call time, not persisted with ±0.2 adjustments."""
     s = AdaptiveRetentionScheduler(ease_floor=1.3, ease_ceiling=2.5)
     assert s._ease_from_mastery(0.0) == 1.3
     assert s._ease_from_mastery(1.0) == 2.5
@@ -46,17 +48,14 @@ def test_well_mastered_due_later_than_struggling():
     s.schedule_concept("强项", at_turn=0, initial_mastery=0.90)
     s.schedule_concept("弱项", at_turn=0, initial_mastery=0.30)
 
-    # Simulate two successful recalls for 强项
-    s.record("强项", correct=True, transferred=True, mastery=0.92)
-    s.record("强项", correct=True, transferred=True, mastery=0.90)
+    s.record("强项", correct=True, transferred=True, mastery=0.92, current_turn=3)
+    s.record("强项", correct=True, transferred=True, mastery=0.90, current_turn=6)
 
-    # One failure for 弱项
-    s.record("弱项", correct=False, transferred=False, mastery=0.25)
+    s.record("弱项", correct=False, transferred=False, mastery=0.25, current_turn=3)
 
-    # 强项 should be due later than 弱项
-    strong_due = s.next_due_in("强项", current_turn=5)
-    weak_due = s.next_due_in("弱项", current_turn=5)
-    assert strong_due > weak_due or weak_due == 0  # weak is due now or sooner
+    strong_due = s.next_due_in("强项", current_turn=9)
+    weak_due = s.next_due_in("弱项", current_turn=9)
+    assert strong_due > weak_due or weak_due == 0
 
 
 import pytest

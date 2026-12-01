@@ -399,18 +399,16 @@ class RetentionScheduler:
 
 
 class AdaptiveRetentionScheduler:
-    """SM-2-inspired spaced repetition with BKT mastery as the ease factor.
+    """SM-2 style adaptive spaced repetition driven purely by BKT mastery.
 
-    Unlike the fixed-interval ``RetentionScheduler``, this scheduler adapts
-    the interval based on the learner's last performance:
-
-    - First recall: base interval (e.g. 3 turns)
-    - Successful recall: interval *= easiness factor (derived from BKT mastery)
-    - Failed recall: interval resets to base, easiness decreases slightly
-
-    This means well-mastered concepts are tested less frequently, while
-    struggling concepts are tested more often — matching how human memory
-    actually works (Ebbinghaus + spaced repetition research).
+    Key design decisions (fixed from v0.36 review):
+    - Ease factor is *derived* from current BKT mastery, NOT stored as
+      independent state with ±0.2 adjustments.  This avoids double-counting
+      (failure would lower mastery AND lower ease for the same signal).
+    - Clock is unified: ``due_turn`` uses the same turn counter as the
+      mastery system, not a separate wall-clock.  Callers pass the current
+      turn number; decay uses ``mastery_last_confirmed`` timestamps.
+    - ``max_interval`` caps interval growth (default 30 turns).
     """
 
     def __init__(
@@ -431,7 +429,12 @@ class AdaptiveRetentionScheduler:
         self.results: dict[str, list[dict[str, Any]]] = {}
 
     def _ease_from_mastery(self, mastery: float) -> float:
-        """Map BKT mastery [0,1] to SM-2 easiness factor [ease_floor, ease_ceiling]."""
+        """Map BKT mastery [0,1] to ease factor [ease_floor, ease_ceiling].
+
+        Ease is always derived from mastery at call time, not stored.
+        This ensures no double-counting: failure naturally lowers mastery,
+        which lowers ease on the *next* interval computation.
+        """
         clamped = max(0.0, min(1.0, mastery))
         return self.ease_floor + clamped * (self.ease_ceiling - self.ease_floor)
 
@@ -448,7 +451,6 @@ class AdaptiveRetentionScheduler:
             "mastered_at_turn": at_turn,
             "due_turn": at_turn + interval,
             "interval": interval,
-            "ease": round(self._ease_from_mastery(initial_mastery), 4),
             "repetitions": 0,
             "initial_mastery": round(float(initial_mastery), 6),
             "status": "scheduled",
@@ -467,16 +469,19 @@ class AdaptiveRetentionScheduler:
         correct: bool,
         transferred: bool,
         mastery: float,
+        current_turn: int = 0,
     ) -> dict[str, Any]:
         item = self.schedule.get(concept)
         if not item:
             item = self.schedule_concept(
-                concept, at_turn=0, initial_mastery=float(mastery)
+                concept, at_turn=current_turn, initial_mastery=float(mastery)
             )
 
-        ease = float(item.get("ease", 2.0))
         repetitions = int(item.get("repetitions", 0))
-        interval = int(item.get("interval", self.base_interval))
+        prev_interval = int(item.get("interval", self.base_interval))
+
+        # Ease is derived from CURRENT mastery (not stored state)
+        ease = self._ease_from_mastery(mastery)
 
         if correct:
             repetitions += 1
@@ -485,21 +490,15 @@ class AdaptiveRetentionScheduler:
             elif repetitions == 2:
                 interval = self.base_interval * 3
             else:
-                interval = round(interval * ease)
+                interval = round(prev_interval * ease)
             interval = min(interval, self.max_interval)
-            # BKT mastery is high → ease increases
-            new_ease = ease + 0.1 if mastery >= self.transfer_gate else ease
-            new_ease = min(new_ease, self.ease_ceiling)
         else:
             repetitions = 0
             interval = self.base_interval
-            # Failed → ease decreases (concept appears sooner next time)
-            new_ease = max(ease - 0.2, self.ease_floor)
 
-        item["ease"] = round(new_ease, 4)
         item["repetitions"] = repetitions
         item["interval"] = interval
-        item["due_turn"] = int(item.get("mastered_at_turn", 0)) + interval
+        item["due_turn"] = current_turn + interval
         item["status"] = "passed" if correct and transferred else "needs_review"
 
         result = {
@@ -508,8 +507,9 @@ class AdaptiveRetentionScheduler:
             "mastery": round(float(mastery), 6),
             "retained": bool(correct and mastery >= self.transfer_gate),
             "interval": interval,
-            "ease": round(new_ease, 4),
+            "ease": round(ease, 4),
             "repetitions": repetitions,
+            "current_turn": current_turn,
         }
         self.results.setdefault(concept, []).append(result)
         return result
