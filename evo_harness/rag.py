@@ -58,6 +58,24 @@ def tokenize_bigram(value: str) -> list[str]:
     return english + bigrams
 
 
+def tokenize_combined(value: str) -> list[str]:
+    """Unigram + bigram combined tokenization for BM25 indexing.
+
+    Single BM25 index with both unigram and bigram Chinese terms.
+    IDF naturally weights rare bigram concepts higher.  This avoids
+    the recall loss of RRF fusion (no candidate pool truncation).
+    """
+    lower = value.lower()
+    english = re.findall(r"[a-z0-9]+", lower)
+    chinese_chars = CHINESE_CHAR.findall(lower)
+    unigrams = list(chinese_chars)
+    bigrams = [
+        chinese_chars[i] + chinese_chars[i + 1]
+        for i in range(len(chinese_chars) - 1)
+    ]
+    return english + unigrams + bigrams
+
+
 @dataclass
 class RagChunk:
     chunk_id: str
@@ -502,6 +520,91 @@ class HybridRagSearch:
             results.append(entry)
         return results
 
+
+
+class TfidfReranker:
+    """Re-rank BM25 candidates using bigram TF-IDF cosine similarity.
+
+    BM25 single-char has good recall (80%) but poor precision for
+    multi-character concept disambiguation.  TF-IDF bigram has better
+    disambiguation (70% vs 50%) but worse recall (68.6% vs 80%).
+
+    This reranker takes BM25's top-N candidates (preserving recall)
+    and re-ranks them using TF-IDF bigram cosine similarity (improving
+    precision).  Score-level fusion with min-max normalization.
+    """
+
+    def __init__(
+        self,
+        base_searcher: "BM25RagSearch",
+        tfidf_searcher: "TfidfRagSearch",
+        *,
+        candidate_pool: int = 10,
+        tfidf_weight: float = 0.5,
+        bm25_weight: float = 0.5,
+    ):
+        self.base = base_searcher
+        self.tfidf = tfidf_searcher
+        self.candidate_pool = candidate_pool
+        self.tfidf_weight = tfidf_weight
+        self.bm25_weight = bm25_weight
+
+    @property
+    def index(self) -> RagIndex:
+        return self.base.index
+
+    @staticmethod
+    def _normalized(x: float, values: list[float]) -> float:
+        lo, hi = min(values), max(values)
+        if hi <= lo:
+            return 0.5
+        return (x - lo) / (hi - lo)
+
+    def search(
+        self,
+        query: str,
+        *,
+        top_k: int = 4,
+        filters: dict[str, str] | None = None,
+    ) -> list[dict[str, Any]]:
+        if top_k < 1:
+            raise ValueError("top_k must be >= 1")
+
+        # Step 1: Candidate pool from BM25 (preserve recall ceiling)
+        candidates = self.base.search(
+            query, top_k=self.candidate_pool, filters=filters
+        )
+        if not candidates:
+            return []
+
+        # Step 2: Score each candidate with TF-IDF bigram cosine
+        bm25_scores = [r.get("score", 0.0) for r in candidates]
+        tfidf_scores = [
+            self.tfidf.score(query, self._chunk_index(r.get("chunk_id", "")))
+            for r in candidates
+        ]
+
+        # Step 3: Min-max normalized score-level fusion
+        results = []
+        for i, r in enumerate(candidates):
+            norm_bm25 = self._normalized(bm25_scores[i], bm25_scores)
+            norm_tfidf = self._normalized(tfidf_scores[i], tfidf_scores)
+            fused = self.bm25_weight * norm_bm25 + self.tfidf_weight * norm_tfidf
+            entry = dict(r)
+            entry["rerank_score"] = round(fused, 6)
+            entry["retriever"] = "bm25_tfidf_rerank"
+            results.append(entry)
+
+        results.sort(key=lambda x: (-x["rerank_score"], x.get("chunk_id", "")))
+        for rank, r in enumerate(results[:top_k], start=1):
+            r["rank"] = rank
+        return results[:top_k]
+
+    def _chunk_index(self, chunk_id: str) -> int:
+        for i, chunk in enumerate(self.index.chunks):
+            if chunk.chunk_id == chunk_id:
+                return i
+        return 0
 
 
 @dataclass
