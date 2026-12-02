@@ -74,14 +74,18 @@ CONCEPT_MATERIALS: tuple[tuple[str, str], ...] = (
 )
 
 
-def material_path_for_concept(concept: str) -> str:
-    """Route a known education concept to its source material."""
+def material_path_for_concept(concept: str) -> str | None:
+    """Route a known education concept to its source material.
+    
+    Returns None if the concept is not registered, instead of silently
+    falling back to a wrong material (previous bug: returned photosynthesis).
+    """
 
     value = concept.strip()
     for keyword, path in CONCEPT_MATERIALS:
         if keyword in value:
             return path
-    return "edu/materials/photosynthesis.md"
+    return None
 
 
 @dataclass
@@ -840,27 +844,31 @@ class EducationSessionOrchestrator:
                 }
             )
         elif routed["graph_id"] == "edu.explain-concept.graph":
+            material = material_path_for_concept(concept)
             graph_inputs.update(
                 {
                     "concept": concept,
                     "audience": profile.grade_band,
-                    "material_path": material_path_for_concept(concept),
+                    "material_path": material or "",
                     "focus_terms": sorted(set(profile.known_terms + [concept])),
                     "difficulty_mix": {
                         "easy": self.policy.difficulty_easy_count,
                         "medium": self.policy.difficulty_medium_count,
                         "hard": self.policy.difficulty_hard_count,
                     },
+                    "evidence_sufficient": material is not None,
                 }
             )
         elif routed["graph_id"] == "edu.generate-quiz.graph":
+            material = material_path_for_concept(concept)
             graph_inputs.update(
                 {
                     "topic": concept,
                     "audience": profile.grade_band,
                     "question_count": 3,
-                    "material_path": material_path_for_concept(concept),
+                    "material_path": material or "",
                     "focus_terms": sorted(set(profile.known_terms + [concept])),
+                    "evidence_sufficient": material is not None,
                 }
             )
 

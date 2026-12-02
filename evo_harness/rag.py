@@ -163,6 +163,14 @@ def _split_long_section(
         part_number: int,
     ) -> RagChunk:
         content = "".join(part_lines).strip()
+        # Contextual header: prepend source position (rule-based contextual retrieval)
+        if heading_path and len(heading_path) > 1:
+            context_header = f"[出自《{heading_path[0]}》{' > '.join(heading_path[1:])}]\n"
+        elif heading_path:
+            context_header = f"[出自《{heading_path[0]}》]\n"
+        else:
+            context_header = ""
+        content = context_header + content
         slug = rag_id(
             f"{Path(source_path).stem}-{title}-{start_line}-{part_number}"
         )

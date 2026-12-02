@@ -23,7 +23,7 @@ def education_explain_graph() -> GraphDefinition:
     planner = GraphNode(
         name="concept_planner",
         kind="llm",
-        description="Extract a grounded education explanation plan.",
+        description="Extract a grounded education explanation plan. Tools are opened conditionally based on evidence sufficiency.",
         next_node="education_writer",
         system_prompt="""You are an education content planner.
 
@@ -36,6 +36,11 @@ Rules:
    simple explanation, but do not replace the term entirely.
 6. Return only a JSON object.
 7. Do not add markdown fences or explanations.
+8. If evidence is insufficient, use rag_search to supplement before planning.
+   Search queries should be specific to what is missing.
+   Search at most 2 times, then output the complete JSON.
+9. If the concept is not in the course material, use your general knowledge
+   but mark uncertain content by prefixing with [不在教材范围].
 """,
         task_template="""材料：
 {read_material[material]}
@@ -44,6 +49,7 @@ Rules:
 概念：{concept}
 课程重点术语：
 {focus_terms}
+证据是否充分：{evidence_sufficient}
 
 请返回 JSON，字段如下：
 {{

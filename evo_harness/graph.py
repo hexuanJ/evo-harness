@@ -872,6 +872,7 @@ class GraphRunner:
             last_error: Exception | None = None
             output: dict[str, Any] | None = None
 
+            validation_feedback: str = ""
             for attempt in range(1, attempts + 1):
                 if attempt > 1:
                     await self._emit(
@@ -902,10 +903,20 @@ class GraphRunner:
                             model_context,
                             node.name,
                         )
+                        # Validation feedback loop: append previous error to task
+                        # so the model can correct instead of blind retry
+                        effective_task = task
+                        if validation_feedback:
+                            effective_task = (
+                                task
+                                + f"\n\n--- 上一轮校验失败，请修正后重新输出完整 JSON ---\n"
+                                f"校验错误：{validation_feedback}\n"
+                                f"请修正上述问题并输出完整 JSON。"
+                            )
                         output = await self._run_llm_node(
                             run_id,
                             node,
-                            task,
+                            effective_task,
                             total_usage,
                             total_cost,
                             node_models,
@@ -915,6 +926,9 @@ class GraphRunner:
                     break
                 except Exception as exc:
                     last_error = exc
+                    # Capture error message for feedback on next attempt
+                    if node.kind == "llm":
+                        validation_feedback = str(exc)[:500]
 
             if output is None:
                 error = (
