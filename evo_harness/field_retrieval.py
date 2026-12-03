@@ -15,12 +15,11 @@ from typing import Any, Sequence
 
 # Signal words per planner field (Chinese teaching material)
 FIELD_SIGNAL_WORDS: dict[str, tuple[str, ...]] = {
-    "definition": ("是", "指", "称为", "定义", "叫做", "本质"),
-    "analogy": ("好比", "就像", "类似", "相当于", "可以看作"),
-    "key_points": ("首先", "其次", "关键", "重要", "核心", "过程", "步骤"),
-    "misconceptions": ("误", "容易混淆", "以为", "注意", "错误", "不是", "常见误解"),
-    "questions": ("为什么", "如何", "什么", "？", "问题"),
-    "essential_terms": ("叶绿体", "分子", "分母", "原子", "细胞", "基因"),  # domain terms
+    # Only fields that can be verified against material content.
+    # Analogy and questions are generation tasks, not retrieval tasks.
+    "definition": ("是...的过程", "指", "称为", "定义", "叫做", "本质", "基本单位"),
+    "key_points": ("包括", "分为", "过程", "步骤", "转化", "分解", "释放"),
+    "misconceptions": ("常见误解", "容易混淆", "错误理解"),  # tightened from "误"
 }
 
 # Role tags for chunk classification (rule-based)
@@ -49,38 +48,32 @@ def classify_chunk_role(content: str, title: str = "") -> list[str]:
 
 @dataclass
 class FieldCoverage:
-    """Per-field evidence sufficiency for the planner."""
+    """Per-field evidence sufficiency for the planner (3 verifiable fields)."""
 
     definition: bool = False
-    analogy: bool = False
     key_points: bool = False
     misconceptions: bool = False
-    questions: bool = False
-    essential_terms: bool = False
+
+    FIELDS = ("definition", "key_points", "misconceptions")
 
     @property
     def covered_count(self) -> int:
-        return sum([self.definition, self.analogy, self.key_points,
-                    self.misconceptions, self.questions, self.essential_terms])
+        return sum([self.definition, self.key_points, self.misconceptions])
 
     @property
     def coverage_ratio(self) -> float:
-        return self.covered_count / 6.0
+        return self.covered_count / 3.0
 
     @property
     def missing_fields(self) -> list[str]:
-        all_fields = ["definition", "analogy", "key_points",
-                      "misconceptions", "questions", "essential_terms"]
-        return [f for f in all_fields if not getattr(self, f)]
+        return [f for f in self.FIELDS if not getattr(self, f)]
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "covered_count": self.covered_count,
             "coverage_ratio": round(self.coverage_ratio, 4),
             "missing_fields": self.missing_fields,
-            **{f: getattr(self, f) for f in
-               ["definition", "analogy", "key_points", "misconceptions",
-                "questions", "essential_terms"]},
+            **{f: getattr(self, f) for f in self.FIELDS},
         }
 
 
@@ -97,34 +90,17 @@ def compute_field_coverage(
 
     coverage = FieldCoverage()
 
-    # Definition: query concept + definition signal words
-    concept_chars = CHINESE.findall(query)[:4]
-    concept_prefix = "".join(concept_chars[:2]) if concept_chars else ""
-    if concept_prefix and concept_prefix in all_text:
+    # Definition: requires definition sentence pattern, not just "是"
+    if any(sig in all_text for sig in FIELD_SIGNAL_WORDS["definition"]):
         coverage.definition = True
 
-    # Analogy: analogy signal words present
-    if any(sig in all_text for sig in FIELD_SIGNAL_WORDS["analogy"]):
-        coverage.analogy = True
-
-    # Key points: process/key signal words present
+    # Key points: structural signals
     if any(sig in all_text for sig in FIELD_SIGNAL_WORDS["key_points"]):
         coverage.key_points = True
 
-    # Misconceptions: misconception signal words present
+    # Misconceptions: requires "常见误解" or "容易混淆" (not just "误")
     if any(sig in all_text for sig in FIELD_SIGNAL_WORDS["misconceptions"]):
         coverage.misconceptions = True
-
-    # Questions: question signal words present
-    if any(sig in all_text for sig in FIELD_SIGNAL_WORDS["questions"]):
-        coverage.questions = True
-
-    # Essential terms: required terms present
-    if required_terms:
-        covered = sum(1 for t in required_terms if t.lower() in all_text)
-        coverage.essential_terms = covered >= len(required_terms) * 0.8
-    else:
-        coverage.essential_terms = True
 
     return coverage
 

@@ -77,6 +77,9 @@ def validate_catalog(catalog: dict, material_text: str) -> list[str]:
         for point in points:
             if not (2 <= len(point) <= 8):
                 problems.append(f"{kp_id}: key_point length out of range: {point}")
+        # Key_points should be short enough for substring matching in grading
+        if any(len(p) > 10 for p in points):
+            problems.append(f"{kp_id}: key_point too long for substring grading (max 10)")
     return problems
 
 

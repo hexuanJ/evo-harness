@@ -27,25 +27,21 @@ def test_classify_chunk_role_process():
 
 def test_field_coverage_all_present():
     results = [
-        {"content": "光合作用是植物利用光能的过程。好比工厂。首先二氧化碳转化。常见误解：只需要光。为什么？", "title": "光合"},
+        {"content": "光合作用是指绿色植物利用光能转化有机物的过程。包括二氧化碳的吸收和氧气的释放。常见误解：光合作用只需要光。", "title": "光合"},
     ]
     fc = compute_field_coverage("光合作用", results, required_terms=["光能"])
     assert fc.definition is True
-    assert fc.analogy is True
     assert fc.key_points is True
     assert fc.misconceptions is True
-    assert fc.questions is True
-    assert fc.essential_terms is True
     assert fc.coverage_ratio == 1.0
 
 
 def test_field_coverage_missing_misconception():
     results = [
-        {"content": "光合作用是植物利用光能的过程。", "title": "光合"},
+        {"content": "光合作用是绿色植物利用光能的过程。包括二氧化碳的转化。", "title": "光合"},
     ]
     fc = compute_field_coverage("光合作用", results)
-    assert fc.misconceptions is False
-    assert fc.missing_fields is not None
+    assert fc.misconceptions is False  # no "常见误解" signal
     assert "misconceptions" in fc.missing_fields
 
 
@@ -61,7 +57,7 @@ def test_build_learner_query_high_mastery():
 
 
 def test_field_coverage_dict():
-    fc = FieldCoverage(definition=True, analogy=False)
+    fc = FieldCoverage(definition=True, key_points=False)
     d = fc.to_dict()
     assert d["covered_count"] == 1
     assert "misconceptions" in d["missing_fields"]

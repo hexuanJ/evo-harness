@@ -849,7 +849,7 @@ class EducationSessionOrchestrator:
                 {
                     "concept": concept,
                     "audience": profile.grade_band,
-                    "material_path": material or "",
+                    "material_path": material,
                     "focus_terms": sorted(set(profile.known_terms + [concept])),
                     "difficulty_mix": {
                         "easy": self.policy.difficulty_easy_count,
@@ -866,7 +866,7 @@ class EducationSessionOrchestrator:
                     "topic": concept,
                     "audience": profile.grade_band,
                     "question_count": 3,
-                    "material_path": material or "",
+                    "material_path": material,
                     "focus_terms": sorted(set(profile.known_terms + [concept])),
                     "evidence_sufficient": material is not None,
                 }
