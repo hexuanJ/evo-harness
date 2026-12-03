@@ -171,6 +171,7 @@ Rules:
                         "成人初学者",
                     ],
                 },
+                "learner_state_text": {"type": "string", "default": ""},
                 "material_path": {
                     "type": "string",
                     "default": "edu/materials/photosynthesis.md",

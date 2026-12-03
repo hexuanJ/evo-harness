@@ -56,6 +56,20 @@ def load_catalog(path: str | Path) -> dict[str, Any]:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+CATALOG_DIR = Path("evals/knowledge_points")
+
+
+def load_catalog_for_concept(concept: str) -> dict[str, Any] | None:
+    """Find the catalog whose concept name contains the given concept."""
+    if not CATALOG_DIR.exists():
+        return None
+    for path in sorted(CATALOG_DIR.glob("*.json")):
+        catalog = load_catalog(path)
+        if concept and concept in catalog.get("concept", ""):
+            return catalog
+    return None
+
+
 def validate_catalog(catalog: dict, material_text: str) -> list[str]:
     """Rule-based validation.  Empty list means the catalog is usable."""
     problems = []

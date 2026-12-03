@@ -15,6 +15,14 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
+from .knowledge_point import (
+    KnowledgePointState,
+    grade_answer,
+    apply_answer,
+    load_catalog,
+    load_catalog_for_concept,
+    build_learner_state,
+)
 from .pedagogy import (
     BayesianKnowledgeTracing,
     HintLadder,
@@ -105,6 +113,8 @@ class LearnerProfile:
     recent_concepts: list[str] = field(default_factory=list)
     turn_count: int = 0
     mastery_last_confirmed: dict[str, float] = field(default_factory=dict)
+    kp_states: dict[str, dict[str, Any]] = field(default_factory=dict)
+    pending_questions: list[dict[str, Any]] = field(default_factory=list)
     updated_at: float = field(default_factory=utc_now)
 
     def to_dict(self) -> dict[str, Any]:
@@ -146,6 +156,11 @@ class LearnerProfile:
                 str(key): float(item)
                 for key, item in value.get("mastery_last_confirmed", {}).items()
             },
+            kp_states={
+                str(key): dict(val)
+                for key, val in value.get("kp_states", {}).items()
+            },
+            pending_questions=[dict(item) for item in value.get("pending_questions", [])],
             updated_at=float(value.get("updated_at", utc_now())),
         )
 
@@ -696,6 +711,30 @@ class EducationSessionOrchestrator:
                 )
         return events, interventions
 
+    def _render_learner_state(
+        self, profile: LearnerProfile, concept: str, now: float
+    ) -> str:
+        """Render the learner's knowledge-point state for one concept as plain text."""
+        catalog = load_catalog_for_concept(concept)
+        if catalog is None:
+            return "无记录"
+        states = {
+            k: KnowledgePointState.from_dict(v)
+            for k, v in profile.kp_states.items()
+        }
+        block = build_learner_state(states, catalog, now)
+        lines = []
+        for item in block.get("tracked", []):
+            missed = "、".join(item.get("missed", [])) or "无"
+            misc = "；".join(item.get("misconceptions", [])) or "无"
+            lines.append(
+                f"- {item['focus']}：掌握度 {item['mastery']}，"
+                f"错过的要点：{missed}，误解：{misc}"
+            )
+        if block.get("no_record_count"):
+            lines.append(f"- 另有 {block['no_record_count']} 个知识点没有记录")
+        return "\n".join(lines) if lines else "无记录"
+
     def plan(
         self,
         turn: EducationTurn,
@@ -845,50 +884,66 @@ class EducationSessionOrchestrator:
             )
         elif routed["graph_id"] == "edu.explain-concept.graph":
             material = material_path_for_concept(concept)
-            graph_inputs.update(
-                {
-                    "concept": concept,
-                    "audience": profile.grade_band,
-                    "material_path": material,
-                    "focus_terms": sorted(set(profile.known_terms + [concept])),
-                    "difficulty_mix": {
-                        "easy": self.policy.difficulty_easy_count,
-                        "medium": self.policy.difficulty_medium_count,
-                        "hard": self.policy.difficulty_hard_count,
-                    },
-                    "evidence_sufficient": material is not None,
-                }
-            )
+            if material is None:
+                # Concept not in corpus → open mode, skip graph
+                routed = {**routed, "route": "open_mode", "graph_id": None}
+                graph_inputs = {}
+            else:
+                graph_inputs.update(
+                    {
+                        "concept": concept,
+                        "audience": profile.grade_band,
+                        "material_path": material,
+                        "focus_terms": sorted(set(profile.known_terms + [concept])),
+                        "difficulty_mix": {
+                            "easy": self.policy.difficulty_easy_count,
+                            "medium": self.policy.difficulty_medium_count,
+                            "hard": self.policy.difficulty_hard_count,
+                        },
+                        "learner_state_text": self._render_learner_state(
+                            profile, concept, utc_now()
+                        ),
+                    }
+                )
         elif routed["graph_id"] == "edu.generate-quiz.graph":
             material = material_path_for_concept(concept)
-            graph_inputs.update(
-                {
-                    "topic": concept,
-                    "audience": profile.grade_band,
-                    "question_count": 3,
-                    "material_path": material,
-                    "focus_terms": sorted(set(profile.known_terms + [concept])),
-                    "evidence_sufficient": material is not None,
-                }
-            )
+            if material is None:
+                routed = {**routed, "route": "open_mode", "graph_id": None}
+                graph_inputs = {}
+            else:
+                graph_inputs.update(
+                    {
+                        "topic": concept,
+                        "audience": profile.grade_band,
+                        "question_count": 3,
+                        "material_path": material,
+                        "focus_terms": sorted(set(profile.known_terms + [concept])),
+                    }
+                )
 
         profile.turn_count += 1
         mastery_event = None
         if classified["intent"] == "submit_answer":
-            correct = "正确" in turn.text and "错误" not in turn.text
-            mastery_event = skill.update(correct=correct)
-            profile.skill_mastery[concept] = {
-                "probability_known": round(skill.probability_known, 6),
-                "parameters": {
-                    "initial_knowledge": skill.parameters.initial_knowledge,
-                    "learn_rate": skill.parameters.learn_rate,
-                    "guess_rate": skill.parameters.guess_rate,
-                    "slip_rate": skill.parameters.slip_rate,
-                },
-                "observations": skill.observations,
-                "correct_observations": skill.correct_observations,
-                "last_update": mastery_event,
-            }
+            if profile.pending_questions:
+                question = profile.pending_questions[0]
+                grade = grade_answer(turn.text, question.get("key_points", []))
+                kp_states_obj = {
+                    k: KnowledgePointState.from_dict(v)
+                    for k, v in profile.kp_states.items()
+                }
+                event = apply_answer(
+                    kp_states_obj, question, grade, self.bkt, utc_now()
+                )
+                profile.kp_states = {k: v.to_dict() for k, v in kp_states_obj.items()}
+                profile.pending_questions = profile.pending_questions[1:]
+                pedagogy["grading"] = {
+                    **grade,
+                    "kp_id": question.get("kp_id"),
+                    "question_id": question.get("question_id"),
+                }
+                mastery_event = event
+            else:
+                pedagogy["grading"] = {"correct": None, "note": "no_pending_question"}
             pedagogy["knowledge_tracing"]["last_update"] = mastery_event
         elif classified["intent"] == "report_confusion":
             mastery_event = skill.update(correct=False)
