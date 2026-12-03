@@ -4,10 +4,10 @@
 
 **防虚假掌握的教育辅导 Agent Harness**
 
-[![Tests](https://img.shields.io/badge/tests-237_passed-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-257_passed-brightgreen)]()
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)]()
 [![License](https://img.shields.io/badge/license-MIT-green)]()
-[![Version](https://img.shields.io/badge/version-v0.36.0-orange)]()
+[![Version](https://img.shields.io/badge/version-v0.37.0-orange)]()
 
 </div>
 
