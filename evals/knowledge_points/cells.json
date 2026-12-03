@@ -1,0 +1,42 @@
+{
+  "concept": "细胞",
+  "material_path": "evals/rag/corpus/cells.md",
+  "knowledge_points": [
+    {
+      "kp_id": "cells-structure",
+      "question_focus": "细胞的基本结构",
+      "should_answer": "能说出细胞膜、细胞质、细胞核的功能",
+      "key_terms": [
+        "细胞膜",
+        "细胞质",
+        "细胞核",
+        "遗传物质"
+      ],
+      "key_points": [
+        "细胞膜保护",
+        "控制物质进出",
+        "细胞核遗传"
+      ],
+      "common_misconceptions": [
+        "动物细胞有细胞壁"
+      ]
+    },
+    {
+      "kp_id": "cells-misconception",
+      "question_focus": "动物细胞和植物细胞的区别",
+      "should_answer": "能说出动物细胞没有细胞壁和叶绿体",
+      "key_terms": [
+        "细胞壁",
+        "叶绿体",
+        "植物细胞"
+      ],
+      "key_points": [
+        "动物没有细胞壁",
+        "动物没有叶绿体"
+      ],
+      "common_misconceptions": [
+        "动物细胞也有细胞壁和叶绿体"
+      ]
+    }
+  ]
+}

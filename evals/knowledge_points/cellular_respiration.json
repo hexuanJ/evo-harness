@@ -1,0 +1,43 @@
+{
+  "concept": "细胞呼吸",
+  "material_path": "evals/rag/corpus/cellular_respiration.md",
+  "knowledge_points": [
+    {
+      "kp_id": "respiration-define",
+      "question_focus": "细胞呼吸是什么",
+      "should_answer": "能说出细胞呼吸分解有机物释放能量",
+      "key_terms": [
+        "有机物",
+        "分解",
+        "能量",
+        "氧气",
+        "二氧化碳"
+      ],
+      "key_points": [
+        "分解有机物",
+        "释放能量",
+        "动植物都进行"
+      ],
+      "common_misconceptions": [
+        "植物不进行细胞呼吸"
+      ]
+    },
+    {
+      "kp_id": "respiration-plants",
+      "question_focus": "植物也进行细胞呼吸吗",
+      "should_answer": "能说出植物夜间也进行细胞呼吸",
+      "key_terms": [
+        "植物",
+        "夜间",
+        "细胞呼吸"
+      ],
+      "key_points": [
+        "植物夜间呼吸",
+        "吸入氧气呼出二氧化碳"
+      ],
+      "common_misconceptions": [
+        "植物只进行光合作用"
+      ]
+    }
+  ]
+}

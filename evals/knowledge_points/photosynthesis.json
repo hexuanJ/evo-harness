@@ -1,0 +1,44 @@
+{
+  "concept": "光合作用",
+  "material_path": "evals/rag/corpus/photosynthesis.md",
+  "knowledge_points": [
+    {
+      "kp_id": "photosynthesis-define",
+      "question_focus": "光合作用是什么",
+      "should_answer": "能说出光合作用的定义、原料和产物",
+      "key_terms": [
+        "光能",
+        "二氧化碳",
+        "水",
+        "有机物",
+        "氧气",
+        "叶绿体"
+      ],
+      "key_points": [
+        "利用光能",
+        "二氧化碳和水",
+        "转化有机物",
+        "释放氧气"
+      ],
+      "common_misconceptions": [
+        "光合作用只需要光"
+      ]
+    },
+    {
+      "kp_id": "photosynthesis-misconception",
+      "question_focus": "光合作用和呼吸作用的区别",
+      "should_answer": "能区分光合作用和呼吸作用",
+      "key_terms": [
+        "光合作用",
+        "呼吸"
+      ],
+      "key_points": [
+        "不是同一个过程",
+        "呼吸也进行"
+      ],
+      "common_misconceptions": [
+        "光合作用和呼吸作用是同一个过程"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "concept": "生态系统",
+  "material_path": "evals/rag/corpus/ecosystem.md",
+  "knowledge_points": [
+    {
+      "kp_id": "ecosystem-compose",
+      "question_focus": "生态系统由什么组成",
+      "should_answer": "能说出生物和非生物环境的组成",
+      "key_terms": [
+        "生物",
+        "非生物环境",
+        "生产者",
+        "消费者",
+        "分解者"
+      ],
+      "key_points": [
+        "生物和非生物",
+        "能量流动",
+        "物质循环"
+      ],
+      "common_misconceptions": [
+        "生态系统只需要生物"
+      ]
+    },
+    {
+      "kp_id": "ecosystem-abiotic",
+      "question_focus": "非生物环境包括什么",
+      "should_answer": "能列举非生物环境因素",
+      "key_terms": [
+        "阳光",
+        "水",
+        "土壤",
+        "温度"
+      ],
+      "key_points": [
+        "阳光",
+        "水",
+        "土壤温度"
+      ],
+      "common_misconceptions": [
+        "阳光水土壤不属于生态系统"
+      ]
+    }
+  ]
+}

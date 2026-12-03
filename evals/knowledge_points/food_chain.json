@@ -1,0 +1,42 @@
+{
+  "concept": "食物链",
+  "material_path": "evals/rag/corpus/food_chain.md",
+  "knowledge_points": [
+    {
+      "kp_id": "foodchain-structure",
+      "question_focus": "食物链的结构",
+      "should_answer": "能说出生产者和消费者的排列关系",
+      "key_terms": [
+        "生产者",
+        "消费者",
+        "捕食",
+        "能量"
+      ],
+      "key_points": [
+        "生产者起点",
+        "消费者排列",
+        "能量递减"
+      ],
+      "common_misconceptions": [
+        "食物链可以无限延长"
+      ]
+    },
+    {
+      "kp_id": "foodchain-energy",
+      "question_focus": "能量在食物链中怎么变化",
+      "should_answer": "能说出能量逐级递减",
+      "key_terms": [
+        "能量",
+        "递减",
+        "食物链"
+      ],
+      "key_points": [
+        "逐级递减",
+        "通常较短"
+      ],
+      "common_misconceptions": [
+        "能量不减少"
+      ]
+    }
+  ]
+}
